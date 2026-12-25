@@ -1,4 +1,5 @@
 # Builds the Misbah Android app.
+# Rebuild trigger: 2026-12-26 01:05 — version.txt fixed (4.3.1 / 40301).
 #
 # This repository holds the build workflow and the releases, and no source: the code is
 # checked out from the private repository with a token kept as a repository secret. Public
