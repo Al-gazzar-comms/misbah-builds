@@ -271,6 +271,14 @@ jobs:
             timeout 90 adb shell input tap 1054 500 || true
             sleep 20
             timeout 90 adb exec-out screencap -p > shots/phone-11-font-tap.png || true
+            # The panel opens on its own splash, and its way in is a button near the bottom of the
+            # panel. Two taps cover where that button can land at this panel size.
+            timeout 90 adb shell input tap 1050 520 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-12-panel-start.png || true
+            timeout 90 adb shell input tap 1050 470 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-13-panel.png || true
             timeout 90 adb logcat -d -v brief > shots/phone-logcat-fonts.txt 2>&1 || true
             timeout 90 adb shell pidof com.misbah.design > shots/phone-pid.txt 2>&1 || true
             timeout 90 adb logcat -d -v brief > shots/phone-logcat.txt 2>&1 || true
