@@ -64,7 +64,7 @@ jobs:
           # The catalog lives outside this package and the build script only watches its
           # directory variable, so a cached build would embed the old rows: touch the script
           # to make it read the catalog again.
-          touch crates/ui-egui/build.rs
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -166,7 +166,7 @@ jobs:
           # The catalog lives outside this package and the build script only watches its
           # directory variable, so a cached build would embed the old rows: touch the script
           # to make it read the catalog again.
-          touch crates/ui-egui/build.rs
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -316,7 +316,7 @@ jobs:
           # The catalog lives outside this package and the build script only watches its
           # directory variable, so a cached build would embed the old rows: touch the script
           # to make it read the catalog again.
-          touch crates/ui-egui/build.rs
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
