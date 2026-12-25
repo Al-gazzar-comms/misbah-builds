@@ -392,6 +392,11 @@ jobs:
             timeout 90 adb exec-out screencap -p > shots/phone-40-after-stroke.png || true
             timeout 90 adb shell ls -la "/sdcard/Android/data/com.misbah.design/files/Misbah Projects" > shots/phone-40-projects.txt 2>&1 || true
             timeout 90 adb logcat -d -v brief | grep -i "autosave\|MisbahStorage\|backup:" > shots/phone-40-autosave-log.txt 2>&1 || true
+            # The panel covers the right end of the menu bar, where «تعليمات» lives: the shell's handle
+            # puts the panel down first, so the menus are clear for the shot as well as for the About.
+            timeout 90 adb shell input tap 440 312 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-31b-panel-down.png || true
             timeout 90 adb shell input tap 818 32 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-32-help-menu.png || true
@@ -400,6 +405,41 @@ jobs:
             timeout 90 adb exec-out screencap -p > shots/phone-33-about.png || true
             timeout 90 adb shell input tap 640 60 || true
             sleep 4
+            timeout 90 adb shell input tap 440 312 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-34-panel-back.png || true
+            # ---- Arabic text the way a person types it: a real keyboard app injecting Unicode through
+            # the IME, not a string pushed into the document. ADBKeyboard is a small keyboard that
+            # exists for exactly this. All three ways it can arrive are tried: the app's own Arabic
+            # tools window, a text layer on the canvas, and a paste.
+            timeout 60 curl -sL -o /tmp/ADBKeyboard.apk https://github.com/senzhk/ADBKeyBoard/raw/master/ADBKeyboard.apk || true
+            timeout 90 adb install -r /tmp/ADBKeyboard.apk > shots/phone-60-ime-install.txt 2>&1 || true
+            timeout 90 adb shell ime enable com.android.adbkeyboard/.AdbIME > shots/phone-60-ime-enable.txt 2>&1 || true
+            timeout 90 adb shell ime set com.android.adbkeyboard/.AdbIME > shots/phone-60-ime-set.txt 2>&1 || true
+            # the app's own Arabic tools window, bottom left, and its text box
+            timeout 90 adb shell input tap 200 575 || true
+            sleep 5
+            timeout 90 adb exec-out screencap -p > shots/phone-61-arabic-tools.png || true
+            timeout 90 adb shell input tap 620 430 || true
+            sleep 3
+            timeout 90 adb shell am broadcast -a ADB_INPUT_TEXT --es msg "مرحبا بالعالم من مصباح" > shots/phone-62-broadcast-tools.txt 2>&1 || true
+            sleep 5
+            timeout 90 adb exec-out screencap -p > shots/phone-62-arabic-tools-typed.png || true
+            # a text layer on the canvas: the T tool, a click where the text should start, then the IME
+            timeout 90 adb shell input tap 35 460 || true
+            sleep 3
+            timeout 90 adb shell input tap 300 320 || true
+            sleep 4
+            timeout 90 adb shell am broadcast -a ADB_INPUT_TEXT --es msg "نص عربي" > shots/phone-63-broadcast-canvas.txt 2>&1 || true
+            sleep 5
+            timeout 90 adb exec-out screencap -p > shots/phone-63-arabic-canvas.png || true
+            # and a paste, which reaches the same text event by another road
+            timeout 90 adb shell input keyevent 279 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-63b-paste.png || true
+            timeout 90 adb logcat -d -v brief > shots/phone-64-ime-log.txt 2>&1 || true
+            timeout 90 adb shell input keyevent 4 || true
+            sleep 3
             # ---- the same app at the tablet size, still offline for the same reason
             timeout 90 adb shell wm size 1280x800 || true
             timeout 90 adb shell wm density 160 || true
