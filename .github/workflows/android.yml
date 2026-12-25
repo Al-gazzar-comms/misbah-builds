@@ -56,6 +56,9 @@ jobs:
         run: |
           git clone --filter=blob:none https://github.com/storytold/craft-i18n
           git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
+          # buttons and the task bar's labels have no rows there yet.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -149,6 +152,9 @@ jobs:
         run: |
           git clone --filter=blob:none https://github.com/storytold/craft-i18n
           git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
+          # buttons and the task bar's labels have no rows there yet.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -290,6 +296,9 @@ jobs:
         run: |
           git clone --filter=blob:none https://github.com/storytold/craft-i18n
           git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
+          # buttons and the task bar's labels have no rows there yet.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
