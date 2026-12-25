@@ -1,0 +1,19 @@
+{
+  "name": "misbah-storage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Design storage backend for the Misbah (Gazzar Design) app: Telegram MTProto as the free, unlimited-capacity file store, Firestore as the index.",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node test/run.js",
+    "tg-login": "node tools/tg-login.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.6.0",
+    "telegram": "^2.26.22"
+  }
+}

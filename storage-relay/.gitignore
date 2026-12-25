@@ -1,0 +1,4 @@
+node_modules/
+*.log
+tg-session.txt
+.env

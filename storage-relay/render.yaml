@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: misbah-storage
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install --omit=dev
+    startCommand: node src/server.js
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: FIREBASE_PROJECT_ID
+        value: gazzar-design
+      - key: FIREBASE_WEB_API_KEY
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false
+      - key: TELEGRAM_API_ID
+        sync: false
+      - key: TELEGRAM_API_HASH
+        sync: false
+      - key: TELEGRAM_SESSION
+        sync: false
+      - key: TELEGRAM_CHANNEL
+        sync: false
+      - key: STORAGE_SECRET
+        sync: false
+      - key: OWNER_EMAILS
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: MAX_REQUEST_BYTES
+        value: "67108864"
+      - key: MAX_DESIGN_BYTES
+        value: "2147483648"
+      - key: LINK_TTL_SECONDS
+        value: "600"
+      - key: ALLOWED_ORIGINS
+        value: "https://misbah-admin.surge.sh"
