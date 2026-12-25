@@ -443,7 +443,7 @@ jobs:
             javac -source 17 -target 17 -classpath "$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)" -d /tmp/clip/classes /tmp/clip/src/com/misbah/clip/Setter.java >> shots/phone-59-clip-apk.txt 2>&1 || true
             "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"/d8 --lib "$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)" --output /tmp/clip/dex /tmp/clip/classes/com/misbah/clip/Setter.class >> shots/phone-59-clip-apk.txt 2>&1 || true
             "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"/aapt2 link -o /tmp/clip/unsigned.apk --manifest /tmp/clip/AndroidManifest.xml -I "$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)" >> shots/phone-59-clip-apk.txt 2>&1 || true
-            cd /tmp/clip/dex; zip -q /tmp/clip/unsigned.apk classes.dex >> /workspace/shots/phone-59-clip-apk.txt 2>&1 || true
+            python3 -c "import zipfile; z = zipfile.ZipFile('/tmp/clip/unsigned.apk', 'a'); z.write('/tmp/clip/dex/classes.dex', 'classes.dex'); z.close()" >> shots/phone-59-clip-apk.txt 2>&1 || true
             keytool -genkeypair -keystore /tmp/clip/ks.jks -storepass misbah -keypass misbah -alias k -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Misbah Clip" >> shots/phone-59-clip-apk.txt 2>&1 || true
             "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"/zipalign -f 4 /tmp/clip/unsigned.apk /tmp/clip/aligned.apk >> shots/phone-59-clip-apk.txt 2>&1 || true
             "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"/apksigner sign --ks /tmp/clip/ks.jks --ks-pass pass:misbah --key-pass pass:misbah --out /tmp/clip/misbah-clip.apk /tmp/clip/aligned.apk >> shots/phone-59-clip-apk.txt 2>&1 || true
