@@ -382,6 +382,16 @@ jobs:
             # The About window, from the Help menu at the top right of the editor («تعليمات» is the
             # last menu in the RTL menu bar). One attempt: if the menu lands elsewhere, the shot shows
             # that instead of the disclosure line.
+            # A stroke on the canvas makes the document dirty, and fifteen seconds later the shell
+            # writes it into its projects folder — the folder المشاريع lists and the thing the
+            # encrypted queue is handed. The file on the device is the proof, not a claim.
+            timeout 90 adb shell input swipe 380 420 720 520 500 || true
+            sleep 26
+            timeout 90 adb shell input swipe 420 300 760 380 500 || true
+            sleep 26
+            timeout 90 adb exec-out screencap -p > shots/phone-40-after-stroke.png || true
+            timeout 90 adb shell ls -la "/sdcard/Android/data/com.misbah.design/files/Misbah Projects" > shots/phone-40-projects.txt 2>&1 || true
+            timeout 90 adb logcat -d -v brief | grep -i "autosave\|MisbahStorage\|backup:" > shots/phone-40-autosave-log.txt 2>&1 || true
             timeout 90 adb shell input tap 818 32 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-32-help-menu.png || true
