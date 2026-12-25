@@ -59,6 +59,8 @@ jobs:
           # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
           # buttons and the task bar's labels have no rows there yet.
           cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          # The shell's own words are read from the shared catalog, so the rows go there too.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
           # The catalog lives outside this package and the build script only watches its
           # directory variable, so a cached build would embed the old rows: touch the script
           # to make it read the catalog again.
@@ -159,6 +161,8 @@ jobs:
           # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
           # buttons and the task bar's labels have no rows there yet.
           cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          # The shell's own words are read from the shared catalog, so the rows go there too.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
           # The catalog lives outside this package and the build script only watches its
           # directory variable, so a cached build would embed the old rows: touch the script
           # to make it read the catalog again.
@@ -307,6 +311,8 @@ jobs:
           # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
           # buttons and the task bar's labels have no rows there yet.
           cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          # The shell's own words are read from the shared catalog, so the rows go there too.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
           # The catalog lives outside this package and the build script only watches its
           # directory variable, so a cached build would embed the old rows: touch the script
           # to make it read the catalog again.
