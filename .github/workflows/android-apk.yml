@@ -1,0 +1,437 @@
+# Builds the Misbah Android app.
+#
+# This repository holds the build workflow and the releases, and no source: the code is
+# checked out from the private repository with a token kept as a repository secret. Public
+# repositories run Actions for free, which is why the workflow lives here.
+name: android-apk
+
+on:
+  push:
+    branches: [main]
+    # The storage relay sits on this branch because repository_dispatch only reaches workflows that
+    # exist on the default branch. A change to it must not start a 180-minute APK build, so pushes
+    # that touch only those files are ignored. The app's source is not in this repository at all,
+    # and workflow_dispatch still builds on demand, so nothing that could change the app is missed.
+    paths-ignore:
+      - 'batch.py'
+      - 'storage-relay/**'
+      - '.github/workflows/storage.yml'
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The source lives in the private repository; this one holds the workflow only.
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+
+      - name: Rust 1.100.0 with the Android targets
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal \
+            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustup default 1.100.0
+          rustc -V
+
+      - name: "Android SDK: NDK, build-tools, platform"
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
+
+      - name: Android toolchain paths for cargo
+        run: |
+          NDK="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p .cargo
+          cat > .cargo/config.toml <<EOF
+          [target.aarch64-linux-android]
+          linker = "$NDK/aarch64-linux-android24-clang"
+          [target.armv7-linux-androideabi]
+          linker = "$NDK/armv7a-linux-androideabi24-clang"
+          [target.x86_64-linux-android]
+          linker = "$NDK/x86_64-linux-android24-clang"
+          [env]
+          CC_aarch64_linux_android = "$NDK/aarch64-linux-android24-clang"
+          AR_aarch64_linux_android = "$NDK/llvm-ar"
+          CC_armv7_linux_androideabi = "$NDK/armv7a-linux-androideabi24-clang"
+          AR_armv7_linux_androideabi = "$NDK/llvm-ar"
+          EOF
+          cat .cargo/config.toml
+
+      - name: Interface catalogs at the pinned revision
+        run: |
+          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
+          # buttons and the task bar's labels have no rows there yet.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          # The shell's own words are read from the shared catalog, so the rows go there too.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
+          # The catalog lives outside this package and the build script only watches its
+          # directory variable, so a cached build would embed the old rows: touch the script
+          # to make it read the catalog again.
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: ". -> target"
+
+      - name: Build the native library (arm64-v8a)
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+          CARGO_BUILD_JOBS: 2
+          RUSTFLAGS: "-C debuginfo=0"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_DEBUG: 0
+        run: |
+          cargo build -p photocraft-android --target aarch64-linux-android --release
+
+      - name: Build the native library (armeabi-v7a)
+        # 32-bit ARM: the two devices this is for (Samsung SM-T585, Huawei Y7) both run a 32-bit
+        # Android, so this ABI is the one that installs there. It is allowed to fail so a 32-bit
+        # build problem cannot cost the arm64 APK and the screenshots; pack.sh then ships arm64 alone.
+        continue-on-error: true
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+          CARGO_BUILD_JOBS: 2
+          RUSTFLAGS: "-C debuginfo=0"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_DEBUG: 0
+        run: |
+          cargo build -p photocraft-android --target armv7-linux-androideabi --release
+
+      - name: Package and sign the APK
+        run: |
+          export OUT="$PWD/out"
+          bash android/pack.sh \
+            "$PWD/target/aarch64-linux-android/release/libphotocraft_android.so:arm64-v8a" \
+            "$PWD/target/armv7-linux-androideabi/release/libphotocraft_android.so:armeabi-v7a"
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: misbah-native-apk
+          path: out/misbah-native.apk
+          if-no-files-found: error
+
+  screens:
+    # No `needs: apk`: the screenshots are the thing that tells us what the interface looks like, and
+    # waiting behind the three-ABI phone build doubles how long it takes to see them. This job builds
+    # its own x86_64 APK and runs the emulator alongside the phone build.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The source lives in the private repository; this one holds the workflow only.
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+
+      - name: Rust 1.100.0 with the emulator target
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --target x86_64-linux-android
+          rustup default 1.100.0
+
+      - name: "Android SDK: NDK, build-tools, platform"
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
+
+      - name: Android toolchain paths for cargo
+        run: |
+          NDK="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p .cargo
+          cat > .cargo/config.toml <<EOF
+          [target.x86_64-linux-android]
+          linker = "$NDK/x86_64-linux-android24-clang"
+          [env]
+          CC_x86_64_linux_android = "$NDK/x86_64-linux-android24-clang"
+          AR_x86_64_linux_android = "$NDK/llvm-ar"
+          EOF
+
+      - name: Interface catalogs at the pinned revision
+        run: |
+          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
+          # buttons and the task bar's labels have no rows there yet.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          # The shell's own words are read from the shared catalog, so the rows go there too.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
+          # The catalog lives outside this package and the build script only watches its
+          # directory variable, so a cached build would embed the old rows: touch the script
+          # to make it read the catalog again.
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Build the emulator ABI and package
+        # Debug on purpose: this build exists to render the UI for screenshots, so it skips the
+        # optimisation work the phone build does.
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+          CARGO_BUILD_JOBS: 4
+          CARGO_PROFILE_DEV_OPT_LEVEL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_DEV_INCREMENTAL: "false"
+          RUSTFLAGS: "-C debuginfo=0"
+        run: |
+          cargo build -p photocraft-android --target x86_64-linux-android
+          mkdir -p apk
+          OUT="$PWD/apk" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
+
+      - name: Free disk space for the emulator
+        # The x86_64 compile leaves a target directory of several gigabytes on a runner with about
+        # 14 GB free, and the emulator action then has no room for its system image (the failure was
+        # "No space left on device" while preparing the Intel x86_64 image). The NDK and the runner's
+        # preinstalled toolchains are not needed once the APK is packaged.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          sudo apt-get clean || true
+          df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot the emulator, install, open and capture
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          # The google_apis image is the one that ships a WebView provider. The plain AOSP image
+          # has none, and the plugin panel is a WebView, so on `default` it cannot be built at all.
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          # The emulator action runs this script one line at a time, each in its own `sh -c`, so
+          # there are no shell functions or multi-line blocks here: one command per line, and
+          # `|| true` so a step that cannot run still leaves the log behind for the next look.
+          script: |
+            mkdir -p shots
+            timeout 90 adb shell getprop ro.build.version.release > shots/00-device.txt 2>&1 || true
+            timeout 90 adb shell wm size >> shots/00-device.txt 2>&1 || true
+            timeout 90 adb shell wm density >> shots/00-device.txt 2>&1 || true
+            timeout 90 adb install -r apk/misbah-native.apk > shots/01-install.txt 2>&1 || true
+            timeout 90 adb shell pm list packages > shots/02-packages.txt 2>&1 || true
+            timeout 90 adb shell wm size 720x1280 || true
+            timeout 90 adb shell wm density 320 || true
+            timeout 90 adb shell settings put system accelerometer_rotation 0 || true
+            timeout 90 adb shell settings put system user_rotation 1 || true
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            timeout 90 adb logcat -c || true
+            # Three cold launches, each from a force-stop: one sample on a shared runner cannot tell an
+            # improvement from the runner's load.
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            sleep 3
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-start-1.txt 2>&1 || true
+            sleep 6
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            sleep 3
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-start-2.txt 2>&1 || true
+            sleep 6
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            sleep 3
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-start-3.txt 2>&1 || true
+            sleep 6
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            sleep 3
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-start.txt 2>&1 || true
+            sleep 12
+            timeout 90 adb exec-out screencap -p > shots/phone-00-entry.png || true
+            # One tap anywhere on the entry screen is a way in.
+            timeout 90 adb shell input tap 640 400 || true
+            sleep 10
+            # Online on a fresh install, so the sign-in screen is what comes next. If the probe found
+            # no network, the app goes straight to home and this is the home screen instead.
+            timeout 90 adb exec-out screencap -p > shots/phone-10-signin.png || true
+            timeout 90 adb shell uiautomator dump /sdcard/ui-signin.xml >/dev/null 2>&1 || true
+            timeout 90 adb shell cat /sdcard/ui-signin.xml > shots/phone-10-signin-tree.xml 2>&1 || true
+            # «المتابعة بدون حساب»: the way into the app without an account, so the rest of the walk
+            # runs the same way it would for a designer with no Google account yet.
+            timeout 90 adb shell input tap 640 462 || true
+            sleep 8
+            timeout 90 adb exec-out screencap -p > shots/phone-11-home.png || true
+            # Home: «ابدأ تصميم جديد» makes a document and hands the frame to the editor, which is
+            # what puts the panel over it.
+            timeout 90 adb shell input tap 640 372 || true
+            sleep 14
+            timeout 90 adb exec-out screencap -p > shots/phone-12-editor.png || true
+            # «الإضافات» is the other way into the editor, in case the first tap landed between rows.
+            timeout 90 adb shell input tap 640 490 || true
+            sleep 12
+            timeout 90 adb exec-out screencap -p > shots/phone-12b-editor.png || true
+            timeout 90 adb shell uiautomator dump /sdcard/ui-editor.xml >/dev/null 2>&1 || true
+            timeout 90 adb shell cat /sdcard/ui-editor.xml > shots/phone-12-editor-tree.xml 2>&1 || true
+            # The panel's own splash: its way in is the «ابدأ الإبداع» button, near the bottom of the
+            # panel. Two taps cover where it lands at this panel size.
+            timeout 90 adb shell input tap 1054 480 || true
+            sleep 8
+            timeout 90 adb exec-out screencap -p > shots/phone-13-panel-start.png || true
+            timeout 90 adb shell input tap 1054 520 || true
+            sleep 10
+            timeout 90 adb exec-out screencap -p > shots/phone-14-panel.png || true
+            timeout 90 adb shell uiautomator dump /sdcard/ui-panel.xml >/dev/null 2>&1 || true
+            timeout 90 adb shell cat /sdcard/ui-panel.xml > shots/phone-14-panel-tree.xml 2>&1 || true
+            # The panel's three tabs, right to left in Arabic: مختبر الصور, التوزيع الطباعي, المشاريع.
+            timeout 90 adb shell input tap 1200 200 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-15-tab-photolab.png || true
+            timeout 90 adb shell input tap 1056 200 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-16-tab-distribution.png || true
+            timeout 90 adb shell input tap 912 200 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-17-tab-projects.png || true
+            # One more sweep a little lower, for the tabs sitting under a taller top bar.
+            timeout 90 adb shell input tap 1200 240 || true
+            sleep 5
+            timeout 90 adb exec-out screencap -p > shots/phone-18-tab-a.png || true
+            timeout 90 adb shell input tap 1056 240 || true
+            sleep 5
+            timeout 90 adb exec-out screencap -p > shots/phone-19-tab-b.png || true
+            timeout 90 adb shell input tap 912 240 || true
+            sleep 5
+            timeout 90 adb exec-out screencap -p > shots/phone-19b-tab-c.png || true
+            timeout 90 adb logcat -d -v brief > shots/phone-logcat-walk.txt 2>&1 || true
+            # The editor itself, with the Misbah tools toggle in the bottom left.
+            timeout 90 adb shell input tap 120 650 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-20-tools.png || true
+            timeout 90 adb shell input tap 120 650 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-21-tools-closed.png || true
+            # The panel's first font row: one blind tap there downloads a font from the library and
+            # registers it with the engine, which is the only way to prove that whole chain without a
+            # person at the screen. A tap that misses the row changes nothing else.
+            sleep 6
+            timeout 90 adb shell input tap 1054 500 || true
+            sleep 20
+            timeout 90 adb exec-out screencap -p > shots/phone-11-font-tap.png || true
+            # The panel opens on its own splash, and its way in is a button near the bottom of the
+            # panel. Two taps cover where that button can land at this panel size.
+            timeout 90 adb shell input tap 1050 520 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-12-panel-start.png || true
+            timeout 90 adb shell input tap 1050 470 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-13-panel.png || true
+            timeout 90 adb logcat -d -v brief > shots/phone-logcat-fonts.txt 2>&1 || true
+            timeout 90 adb shell pidof com.misbah.design > shots/phone-pid.txt 2>&1 || true
+            timeout 90 adb logcat -d -v brief > shots/phone-logcat.txt 2>&1 || true
+            timeout 90 adb shell wm size 1280x800 || true
+            timeout 90 adb shell wm density 160 || true
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/tablet-start.txt 2>&1 || true
+            sleep 12
+            timeout 90 adb exec-out screencap -p > shots/tablet-30-entry.png || true
+            timeout 90 adb shell input tap 640 400 || true
+            sleep 10
+            timeout 90 adb exec-out screencap -p > shots/tablet-31-signin.png || true
+            timeout 90 adb shell input tap 640 451 || true
+            sleep 8
+            timeout 90 adb exec-out screencap -p > shots/tablet-32-home.png || true
+            timeout 90 adb shell input tap 640 352 || true
+            sleep 14
+            timeout 90 adb exec-out screencap -p > shots/tablet-33-editor.png || true
+            timeout 90 adb shell input tap 640 468 || true
+            sleep 12
+            timeout 90 adb exec-out screencap -p > shots/tablet-33b-editor.png || true
+            # The panel at this size is wide enough to show a section as designed.
+            timeout 90 adb shell input tap 1054 560 || true
+            sleep 10
+            timeout 90 adb exec-out screencap -p > shots/tablet-34-panel.png || true
+            timeout 90 adb shell uiautomator dump /sdcard/ui-tablet-panel.xml >/dev/null 2>&1 || true
+            timeout 90 adb shell cat /sdcard/ui-tablet-panel.xml > shots/tablet-34-panel-tree.xml 2>&1 || true
+            timeout 90 adb logcat -d -v brief > shots/tablet-logcat.txt 2>&1 || true
+            timeout 90 adb shell dumpsys window > shots/05-focus.txt 2>&1 || true
+            # The update gate, proved rather than described: the published version.json says 4.2.8, so
+            # a build that calls itself 4.0.0 must refuse to open. The same APK is repacked with that
+            # lower version, so the button's link is the real published APK and not a test stub.
+            timeout 90 adb shell wm size 720x1280 || true
+            timeout 90 adb shell wm density 320 || true
+            cp android/version.txt /tmp/version.bak || true
+            printf '4.0.0\n40000\n' > android/version.txt || true
+            OUT="$PWD/apk-old" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64" > shots/40-repack.txt 2>&1 || true
+            cp /tmp/version.bak android/version.txt || true
+            timeout 90 adb install -r -d apk-old/misbah-native.apk > shots/41-install-old.txt 2>&1 || true
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-50-update-start.txt 2>&1 || true
+            sleep 16
+            timeout 90 adb exec-out screencap -p > shots/phone-50-update-gate.png || true
+            timeout 90 adb logcat -d -v brief | grep -i "MisbahUpdate" > shots/phone-50-update-log.txt 2>&1 || true
+            # The button, pressed: it must reach the real APK page in a browser.
+            timeout 90 adb shell input tap 640 478 || true
+            sleep 10
+            timeout 90 adb exec-out screencap -p > shots/phone-51-update-button.png || true
+            timeout 90 adb shell dumpsys window > shots/52-window-gate.txt 2>&1 || true
+            ls -la shots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: misbah-screens
+          path: shots
+          if-no-files-found: warn
+
+  tools-tests:
+    # A host build of the same crate: it compiles the Arabic text tools and runs their own tests, so
+    # a mistake in them shows up in minutes rather than at the end of an Android build. It is not
+    # part of the APK, so it never holds the APK up.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The source lives in the private repository; this one holds the workflow only.
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+      - name: Rust 1.100.0
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+      - name: Interface catalogs at the pinned revision
+        run: |
+          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
+          # buttons and the task bar's labels have no rows there yet.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          # The shell's own words are read from the shared catalog, so the rows go there too.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
+          # The catalog lives outside this package and the build script only watches its
+          # directory variable, so a cached build would embed the old rows: touch the script
+          # to make it read the catalog again.
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: ". -> target"
+      - name: The Arabic text tools' own tests
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+          CARGO_BUILD_JOBS: 2
+        run: cargo test -p photocraft-android --lib arabic
