@@ -440,6 +440,41 @@ jobs:
             timeout 90 adb logcat -d -v brief > shots/phone-64-ime-log.txt 2>&1 || true
             timeout 90 adb shell input keyevent 4 || true
             sleep 3
+            # ---- the full pass: the design survives a restart, and the handle remembers
+            timeout 90 adb shell input tap 440 312 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-70-panel-down-before-restart.png || true
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            sleep 3
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-70-restart.txt 2>&1 || true
+            sleep 15
+            timeout 90 adb shell input tap 640 400 || true
+            sleep 10
+            timeout 90 adb exec-out screencap -p > shots/phone-71-home-after-restart.png || true
+            # the design row under «المشاريع», above «ابدأ تصميم جديد»
+            timeout 90 adb shell input tap 640 280 || true
+            sleep 18
+            timeout 90 adb exec-out screencap -p > shots/phone-72-reopened.png || true
+            timeout 90 adb logcat -d -v brief > shots/phone-72-log.txt 2>&1 || true
+            # ---- a PNG out of the document: the File menu, then down the list to Export
+            timeout 90 adb shell input tap 100 32 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-73-file-menu.png || true
+            timeout 90 adb shell input keyevent 20 || true
+            timeout 90 adb shell input keyevent 20 || true
+            timeout 90 adb shell input keyevent 20 || true
+            timeout 90 adb shell input keyevent 20 || true
+            timeout 90 adb shell input keyevent 20 || true
+            sleep 3
+            timeout 90 adb exec-out screencap -p > shots/phone-74-file-menu-down.png || true
+            timeout 90 adb shell input keyevent 66 || true
+            sleep 8
+            timeout 90 adb exec-out screencap -p > shots/phone-75-export-dialog.png || true
+            timeout 90 adb shell input keyevent 66 || true
+            sleep 10
+            timeout 90 adb exec-out screencap -p > shots/phone-76-export-done.png || true
+            timeout 90 adb logcat -d -v brief > shots/phone-76-export-log.txt 2>&1 || true
             # ---- the same app at the tablet size, still offline for the same reason
             timeout 90 adb shell wm size 1280x800 || true
             timeout 90 adb shell wm density 160 || true
