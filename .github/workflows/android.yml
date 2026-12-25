@@ -5,6 +5,13 @@
 # repositories run Actions for free, which is why the workflow lives here.
 name: android-apk
 
+# One build at a time. A push that lands while a build is running waits for it instead of starting a
+# second one in parallel: two builds at once cost the runner minutes twice and can publish over each
+# other.
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
+
 on:
   push:
     branches: [main]
@@ -239,8 +246,8 @@ jobs:
             timeout 90 adb shell settings put system user_rotation 1 || true
             timeout 90 adb shell am force-stop com.misbah.design || true
             timeout 90 adb logcat -c || true
-            # Three cold launches, each from a force-stop: one sample on a shared runner cannot tell an
-            # improvement from the runner's load.
+            # Three cold launches, each from a force-stop: one sample on a shared runner cannot tell
+            # an improvement from the runner's load.
             timeout 90 adb shell am force-stop com.misbah.design || true
             sleep 3
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-start-1.txt 2>&1 || true
@@ -253,122 +260,138 @@ jobs:
             sleep 3
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-start-3.txt 2>&1 || true
             sleep 6
+            # ---- the sign-in gate, on a device that has a connection
             timeout 90 adb shell am force-stop com.misbah.design || true
             sleep 3
             timeout 90 adb logcat -c || true
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-start.txt 2>&1 || true
-            sleep 12
+            sleep 14
             timeout 90 adb exec-out screencap -p > shots/phone-00-entry.png || true
-            # One tap anywhere on the entry screen is a way in.
             timeout 90 adb shell input tap 640 400 || true
             sleep 10
-            # Online on a fresh install, so the sign-in screen is what comes next. If the probe found
-            # no network, the app goes straight to home and this is the home screen instead.
             timeout 90 adb exec-out screencap -p > shots/phone-10-signin.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-signin.xml >/dev/null 2>&1 || true
             timeout 90 adb shell cat /sdcard/ui-signin.xml > shots/phone-10-signin-tree.xml 2>&1 || true
-            # «المتابعة بدون حساب»: the way into the app without an account, so the rest of the walk
-            # runs the same way it would for a designer with no Google account yet.
-            timeout 90 adb shell input tap 640 462 || true
-            sleep 8
-            timeout 90 adb exec-out screencap -p > shots/phone-11-home.png || true
-            # Home: «ابدأ تصميم جديد» makes a document and hands the frame to the editor, which is
-            # what puts the panel over it.
-            timeout 90 adb shell input tap 640 372 || true
+            # The Google button: it must leave the app for Google's own consent page, and say why if
+            # it cannot. On a device that can sign in there is no way into the editor from here.
+            timeout 90 adb shell input tap 640 366 || true
+            sleep 10
+            timeout 90 adb exec-out screencap -p > shots/phone-11-signin-google.png || true
+            timeout 90 adb shell input keyevent 4 || true
+            sleep 3
+            # No answer in 45 seconds counts as a technical failure, and that is the only way past
+            # the gate: «تابع العمل على هذا الجهاز».
+            sleep 50
+            timeout 90 adb exec-out screencap -p > shots/phone-12-signin-stuck.png || true
+            timeout 90 adb logcat -d -v brief > shots/phone-signin-log.txt 2>&1 || true
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            # ---- offline: a first run with no connection opens the app. That is the exception, and
+            # the walk below needs it because the emulator has no Google account.
+            timeout 90 adb shell svc wifi disable || true
+            timeout 90 adb shell svc data disable || true
+            sleep 5
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-offline-start.txt 2>&1 || true
             sleep 14
-            timeout 90 adb exec-out screencap -p > shots/phone-12-editor.png || true
-            # «الإضافات» is the other way into the editor, in case the first tap landed between rows.
+            timeout 90 adb exec-out screencap -p > shots/phone-20-offline-entry.png || true
+            timeout 90 adb shell input tap 640 400 || true
+            sleep 12
+            timeout 90 adb exec-out screencap -p > shots/phone-21-home.png || true
+            # If the connection did not drop, this is the gate instead, and its failure path is the
+            # way on: the Google button, then the line under it.
+            timeout 90 adb shell input tap 640 366 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-21b-tap-google.png || true
+            timeout 90 adb shell input tap 640 546 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-21c-tap-local.png || true
+            timeout 90 adb shell input tap 640 600 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-21d-tap-local2.png || true
+            # ---- the editor and the panel over it
+            timeout 90 adb shell input tap 640 372 || true
+            sleep 16
+            timeout 90 adb exec-out screencap -p > shots/phone-22-editor.png || true
             timeout 90 adb shell input tap 640 490 || true
             sleep 12
-            timeout 90 adb exec-out screencap -p > shots/phone-12b-editor.png || true
+            timeout 90 adb exec-out screencap -p > shots/phone-22b-editor.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-editor.xml >/dev/null 2>&1 || true
-            timeout 90 adb shell cat /sdcard/ui-editor.xml > shots/phone-12-editor-tree.xml 2>&1 || true
-            # The panel's own splash: its way in is the «ابدأ الإبداع» button, near the bottom of the
-            # panel. Two taps cover where it lands at this panel size.
+            timeout 90 adb shell cat /sdcard/ui-editor.xml > shots/phone-22-editor-tree.xml 2>&1 || true
+            # The panel opens on its own splash; its way in is the «ابدأ الإبداع» button.
             timeout 90 adb shell input tap 1054 480 || true
             sleep 8
-            timeout 90 adb exec-out screencap -p > shots/phone-13-panel-start.png || true
+            timeout 90 adb exec-out screencap -p > shots/phone-23-panel-splash.png || true
             timeout 90 adb shell input tap 1054 520 || true
-            sleep 10
-            timeout 90 adb exec-out screencap -p > shots/phone-14-panel.png || true
+            sleep 12
+            timeout 90 adb exec-out screencap -p > shots/phone-24-panel.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-panel.xml >/dev/null 2>&1 || true
-            timeout 90 adb shell cat /sdcard/ui-panel.xml > shots/phone-14-panel-tree.xml 2>&1 || true
+            timeout 90 adb shell cat /sdcard/ui-panel.xml > shots/phone-24-panel-tree.xml 2>&1 || true
             # The panel's three tabs, right to left in Arabic: مختبر الصور, التوزيع الطباعي, المشاريع.
             timeout 90 adb shell input tap 1200 200 || true
             sleep 6
-            timeout 90 adb exec-out screencap -p > shots/phone-15-tab-photolab.png || true
+            timeout 90 adb exec-out screencap -p > shots/phone-25-tab-photolab.png || true
             timeout 90 adb shell input tap 1056 200 || true
             sleep 6
-            timeout 90 adb exec-out screencap -p > shots/phone-16-tab-distribution.png || true
+            timeout 90 adb exec-out screencap -p > shots/phone-26-tab-distribution.png || true
             timeout 90 adb shell input tap 912 200 || true
             sleep 6
-            timeout 90 adb exec-out screencap -p > shots/phone-17-tab-projects.png || true
-            # One more sweep a little lower, for the tabs sitting under a taller top bar.
-            timeout 90 adb shell input tap 1200 240 || true
+            timeout 90 adb exec-out screencap -p > shots/phone-27-tab-projects.png || true
+            # The same three a little lower, for tabs sitting under a taller top bar.
+            timeout 90 adb shell input tap 1200 250 || true
             sleep 5
-            timeout 90 adb exec-out screencap -p > shots/phone-18-tab-a.png || true
-            timeout 90 adb shell input tap 1056 240 || true
+            timeout 90 adb exec-out screencap -p > shots/phone-28-tab-a2.png || true
+            timeout 90 adb shell input tap 1056 250 || true
             sleep 5
-            timeout 90 adb exec-out screencap -p > shots/phone-19-tab-b.png || true
-            timeout 90 adb shell input tap 912 240 || true
+            timeout 90 adb exec-out screencap -p > shots/phone-29-tab-b2.png || true
+            timeout 90 adb shell input tap 912 250 || true
             sleep 5
-            timeout 90 adb exec-out screencap -p > shots/phone-19b-tab-c.png || true
+            timeout 90 adb exec-out screencap -p > shots/phone-29b-tab-c2.png || true
             timeout 90 adb logcat -d -v brief > shots/phone-logcat-walk.txt 2>&1 || true
-            # The editor itself, with the Misbah tools toggle in the bottom left.
+            # The Misbah tools window, bottom left.
             timeout 90 adb shell input tap 120 650 || true
             sleep 6
-            timeout 90 adb exec-out screencap -p > shots/phone-20-tools.png || true
+            timeout 90 adb exec-out screencap -p > shots/phone-30-tools.png || true
             timeout 90 adb shell input tap 120 650 || true
             sleep 4
-            timeout 90 adb exec-out screencap -p > shots/phone-21-tools-closed.png || true
-            # The panel's first font row: one blind tap there downloads a font from the library and
-            # registers it with the engine, which is the only way to prove that whole chain without a
-            # person at the screen. A tap that misses the row changes nothing else.
-            sleep 6
-            timeout 90 adb shell input tap 1054 500 || true
-            sleep 20
-            timeout 90 adb exec-out screencap -p > shots/phone-11-font-tap.png || true
-            # The panel opens on its own splash, and its way in is a button near the bottom of the
-            # panel. Two taps cover where that button can land at this panel size.
-            timeout 90 adb shell input tap 1050 520 || true
-            sleep 4
-            timeout 90 adb exec-out screencap -p > shots/phone-12-panel-start.png || true
-            timeout 90 adb shell input tap 1050 470 || true
-            sleep 6
-            timeout 90 adb exec-out screencap -p > shots/phone-13-panel.png || true
-            timeout 90 adb logcat -d -v brief > shots/phone-logcat-fonts.txt 2>&1 || true
-            timeout 90 adb shell pidof com.misbah.design > shots/phone-pid.txt 2>&1 || true
-            timeout 90 adb logcat -d -v brief > shots/phone-logcat.txt 2>&1 || true
+            timeout 90 adb exec-out screencap -p > shots/phone-31-tools-closed.png || true
+            # ---- the same app at the tablet size, still offline for the same reason
             timeout 90 adb shell wm size 1280x800 || true
             timeout 90 adb shell wm density 160 || true
             timeout 90 adb shell am force-stop com.misbah.design || true
             timeout 90 adb logcat -c || true
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/tablet-start.txt 2>&1 || true
-            sleep 12
+            sleep 14
             timeout 90 adb exec-out screencap -p > shots/tablet-30-entry.png || true
             timeout 90 adb shell input tap 640 400 || true
-            sleep 10
-            timeout 90 adb exec-out screencap -p > shots/tablet-31-signin.png || true
-            timeout 90 adb shell input tap 640 451 || true
-            sleep 8
-            timeout 90 adb exec-out screencap -p > shots/tablet-32-home.png || true
-            timeout 90 adb shell input tap 640 352 || true
-            sleep 14
-            timeout 90 adb exec-out screencap -p > shots/tablet-33-editor.png || true
-            timeout 90 adb shell input tap 640 468 || true
             sleep 12
-            timeout 90 adb exec-out screencap -p > shots/tablet-33b-editor.png || true
-            # The panel at this size is wide enough to show a section as designed.
+            timeout 90 adb exec-out screencap -p > shots/tablet-31-home.png || true
+            timeout 90 adb shell input tap 640 403 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/tablet-31b-tap-google.png || true
+            timeout 90 adb shell input tap 640 451 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/tablet-31c-tap-local.png || true
+            timeout 90 adb shell input tap 640 176 || true
+            sleep 16
+            timeout 90 adb exec-out screencap -p > shots/tablet-32-editor.png || true
+            timeout 90 adb shell input tap 640 234 || true
+            sleep 12
+            timeout 90 adb exec-out screencap -p > shots/tablet-32b-editor.png || true
             timeout 90 adb shell input tap 1054 560 || true
             sleep 10
-            timeout 90 adb exec-out screencap -p > shots/tablet-34-panel.png || true
+            timeout 90 adb exec-out screencap -p > shots/tablet-33-panel.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-tablet-panel.xml >/dev/null 2>&1 || true
-            timeout 90 adb shell cat /sdcard/ui-tablet-panel.xml > shots/tablet-34-panel-tree.xml 2>&1 || true
+            timeout 90 adb shell cat /sdcard/ui-tablet-panel.xml > shots/tablet-33-panel-tree.xml 2>&1 || true
             timeout 90 adb logcat -d -v brief > shots/tablet-logcat.txt 2>&1 || true
             timeout 90 adb shell dumpsys window > shots/05-focus.txt 2>&1 || true
-            # The update gate, proved rather than described: the published version.json says 4.2.8, so
-            # a build that calls itself 4.0.0 must refuse to open. The same APK is repacked with that
-            # lower version, so the button's link is the real published APK and not a test stub.
+            # ---- the update gate, proved rather than described: the published version.json says
+            # 4.2.8, so a build that calls itself 4.0.0 must refuse to open. The same APK is repacked
+            # with that lower version, so the button's link is the real published APK, not a stub.
+            timeout 90 adb shell svc wifi enable || true
+            timeout 90 adb shell svc data enable || true
+            sleep 8
+            timeout 20 adb shell ping -c 1 -W 2 8.8.8.8 > shots/60-network.txt 2>&1 || true
             timeout 90 adb shell wm size 720x1280 || true
             timeout 90 adb shell wm density 320 || true
             cp android/version.txt /tmp/version.bak || true
@@ -379,7 +402,7 @@ jobs:
             timeout 90 adb shell am force-stop com.misbah.design || true
             timeout 90 adb logcat -c || true
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-50-update-start.txt 2>&1 || true
-            sleep 16
+            sleep 18
             timeout 90 adb exec-out screencap -p > shots/phone-50-update-gate.png || true
             timeout 90 adb logcat -d -v brief | grep -i "MisbahUpdate" > shots/phone-50-update-log.txt 2>&1 || true
             # The button, pressed: it must reach the real APK page in a browser.
@@ -388,7 +411,6 @@ jobs:
             timeout 90 adb exec-out screencap -p > shots/phone-51-update-button.png || true
             timeout 90 adb shell dumpsys window > shots/52-window-gate.txt 2>&1 || true
             ls -la shots
-
       - uses: actions/upload-artifact@v4
         if: always()
         with:
