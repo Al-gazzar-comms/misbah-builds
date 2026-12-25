@@ -234,6 +234,14 @@ jobs:
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-start.txt 2>&1 || true
             sleep 12
             timeout 90 adb exec-out screencap -p > shots/phone-10-home.png || true
+            # The panel's first font row: one blind tap there downloads a font from the library and
+            # registers it with the engine, which is the only way to prove that whole chain without a
+            # person at the screen. A tap that misses the row changes nothing else.
+            sleep 6
+            timeout 90 adb shell input tap 1054 500 || true
+            sleep 20
+            timeout 90 adb exec-out screencap -p > shots/phone-11-font-tap.png || true
+            timeout 90 adb logcat -d -v brief > shots/phone-logcat-fonts.txt 2>&1 || true
             timeout 90 adb shell pidof com.misbah.design > shots/phone-pid.txt 2>&1 || true
             timeout 90 adb logcat -d -v brief > shots/phone-logcat.txt 2>&1 || true
             timeout 90 adb shell input tap 640 360 || true
