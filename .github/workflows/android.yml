@@ -8,6 +8,14 @@ name: android-apk
 on:
   push:
     branches: [main]
+    # The storage relay sits on this branch because repository_dispatch only reaches workflows that
+    # exist on the default branch. A change to it must not start a 180-minute APK build, so pushes
+    # that touch only those files are ignored. The app's source is not in this repository at all,
+    # and workflow_dispatch still builds on demand, so nothing that could change the app is missed.
+    paths-ignore:
+      - 'batch.py'
+      - 'storage-relay/**'
+      - '.github/workflows/storage.yml'
   workflow_dispatch:
 
 jobs:
