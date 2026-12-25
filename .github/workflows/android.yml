@@ -556,6 +556,34 @@ jobs:
             while read -r f; do
               [ -n "$f" ] && timeout 60 adb pull "$f" "shots/exported-$(basename "$f")" || true
             done < shots/phone-77-export-paths.txt
+            # ---- the storage half, exercised for real. The only token the app can get comes from
+            # Google sign-in, and the emulator has no Google account; the Firebase project does allow
+            # anonymous sign-in, so a throwaway Firebase user mints a real ID token, the debuggable
+            # capture build is handed it, and the queue flushes against the live relay.
+            STOK=$(curl -s --max-time 30 -X POST "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=AIzaSyDsixotpMIDvnKnV6kF_3TbB1X4VJxunUc" -H 'Content-Type: application/json' -d '{"returnSecureToken":true}' | sed -n 's/.*"idToken": *"\([^"]*\)".*/\1/p')
+            echo "anon token length ${#STOK}" > shots/phone-80-storage.txt
+            if [ -n "$STOK" ]; then
+              timeout 90 adb shell am force-stop com.misbah.design || true
+              sleep 2
+              printf '%s' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"id-token\">$STOK</string><string name=\"email\">probe@misbah.local</string></map>" > /tmp/misbah-sign-in.xml
+              timeout 90 adb push /tmp/misbah-sign-in.xml /data/local/tmp/misbah-sign-in.xml >> shots/phone-80-storage.txt 2>&1 || true
+              timeout 90 adb shell "run-as com.misbah.design mkdir -p shared_prefs" >> shots/phone-80-storage.txt 2>&1 || true
+              timeout 90 adb shell "run-as com.misbah.design sh -c 'cat /data/local/tmp/misbah-sign-in.xml > shared_prefs/misbah-sign-in.xml'" >> shots/phone-80-storage.txt 2>&1 || true
+              timeout 90 adb shell "run-as com.misbah.design sh -c 'cat shared_prefs/misbah-sign-in.xml'" >> shots/phone-80-storage.txt 2>&1 || true
+              timeout 90 adb logcat -c || true
+              timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity >> shots/phone-80-storage.txt 2>&1 || true
+              sleep 25
+              timeout 90 adb exec-out screencap -p > shots/phone-80-signed-in-home.png || true
+              timeout 90 adb logcat -d -s MisbahStorage:* MisbahSignIn:* photocraft_android:* > shots/phone-80-storage-log.txt 2>&1 || true
+              { echo "--- usage"; curl -s --max-time 30 -H "Authorization: Bearer $STOK" https://misbah-storage-relay.masbah-fonts.workers.dev/usage; echo; echo "--- files"; curl -s --max-time 30 -H "Authorization: Bearer $STOK" "https://misbah-storage-relay.masbah-fonts.workers.dev/files?limit=5"; echo; } > shots/phone-81-storage-verify.txt 2>&1 || true
+              cat shots/phone-81-storage-verify.txt >> shots/phone-80-storage.txt
+              FID=$(sed -n 's/.*"fileId":"\([^"]*\)".*/\1/p' shots/phone-81-storage-verify.txt | head -1)
+              if [ -n "$FID" ]; then
+                curl -s --max-time 30 -H "Authorization: Bearer $STOK" -o /tmp/restored.pcraft "https://misbah-storage-relay.masbah-fonts.workers.dev/file/$FID" || true
+                ls -l /tmp/restored.pcraft >> shots/phone-80-storage.txt 2>&1 || true
+                curl -s --max-time 20 -X DELETE -H "Authorization: Bearer $STOK" "https://misbah-storage-relay.masbah-fonts.workers.dev/file/$FID" > shots/phone-82-storage-cleanup.txt 2>&1 || true
+              fi
+            fi
             # ---- the same app at the tablet size, still offline for the same reason
             timeout 90 adb shell wm size 1280x800 || true
             timeout 90 adb shell wm density 160 || true
