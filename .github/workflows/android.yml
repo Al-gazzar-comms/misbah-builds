@@ -502,6 +502,29 @@ jobs:
             timeout 90 adb logcat -d -v brief > shots/phone-64-ime-log.txt 2>&1 || true
             timeout 90 adb shell input keyevent 4 || true
             sleep 3
+            # ---- Arabic through the field the app owns: the «نص» chip opens a native sheet, the
+            # clipboard puts the Arabic in it (the helper APK above), the sheet hands it to the
+            # editor as typed text, and the canvas is where it lands.
+            timeout 90 adb shell input tap 35 460 || true
+            sleep 3
+            timeout 90 adb shell input tap 300 320 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-63c-text-tool.png || true
+            timeout 90 adb shell input tap 441 204 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-63d-sheet.png || true
+            AR=$(printf 'مرحبا بالعالم من مصباح' | base64 -w0); timeout 90 adb shell am start -n com.misbah.clip/.Setter --es b64 "$AR" >> shots/phone-63e-sheet-paste.txt 2>&1 || true
+            sleep 3
+            timeout 90 adb shell input keyevent 279 >> shots/phone-63e-sheet-paste.txt 2>&1 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-63f-sheet-typed.png || true
+            timeout 90 adb shell uiautomator dump /sdcard/ui-sheet.xml >> shots/phone-63e-sheet-paste.txt 2>&1 || true
+            timeout 90 adb shell cat /sdcard/ui-sheet.xml > shots/phone-63e-sheet-tree.xml 2>&1 || true
+            B=$(grep -o 'text="تم"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' shots/phone-63e-sheet-tree.xml | head -1); echo "$B" > shots/phone-63e-sheet-bounds.txt || true
+            T=$(echo "$B" | sed -n 's/.*\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\].*/\1 \2 \3 \4/p'); set -- $T; timeout 90 adb shell input tap $(( ${1:-0} + ${3:-0} )) $(( (${2:-0} + ${4:-0}) / 2 )) >> shots/phone-63e-sheet-paste.txt 2>&1 || true
+            sleep 5
+            timeout 90 adb exec-out screencap -p > shots/phone-63g-arabic-on-canvas.png || true
+            timeout 90 adb logcat -d -s MisbahShell:* photocraft_android:* > shots/phone-63h-arabic-log.txt 2>&1 || true
             # ---- the full pass: the design survives a restart, and the handle remembers
             P=$(grep -o "panel handle at [0-9]*,[0-9]*" shots/phone-60-shell.txt 2>/dev/null | tail -1 | sed 's/.*at //'); HX=${P%%,*}; HY=${P#*,}; timeout 90 adb shell input tap $(( ${HX:-0} + 26 )) $(( ${HY:-0} + 24 )) || true
             sleep 4
