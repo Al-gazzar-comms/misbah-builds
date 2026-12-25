@@ -319,32 +319,32 @@ jobs:
             timeout 90 adb shell uiautomator dump /sdcard/ui-editor.xml >/dev/null 2>&1 || true
             timeout 90 adb shell cat /sdcard/ui-editor.xml > shots/phone-22-editor-tree.xml 2>&1 || true
             # The panel opens on its own splash; its way in is the «ابدأ الإبداع» button.
-            timeout 90 adb shell input tap 1054 480 || true
+            timeout 90 adb shell input tap 867 450 || true
             sleep 8
             timeout 90 adb exec-out screencap -p > shots/phone-23-panel-splash.png || true
-            timeout 90 adb shell input tap 1054 520 || true
+            timeout 90 adb shell input tap 867 500 || true
             sleep 12
             timeout 90 adb exec-out screencap -p > shots/phone-24-panel.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-panel.xml >/dev/null 2>&1 || true
             timeout 90 adb shell cat /sdcard/ui-panel.xml > shots/phone-24-panel-tree.xml 2>&1 || true
             # The panel's three tabs, right to left in Arabic: مختبر الصور, التوزيع الطباعي, المشاريع.
-            timeout 90 adb shell input tap 1200 200 || true
+            timeout 90 adb shell input tap 1130 220 || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-25-tab-photolab.png || true
-            timeout 90 adb shell input tap 1056 200 || true
+            timeout 90 adb shell input tap 870 220 || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-26-tab-distribution.png || true
-            timeout 90 adb shell input tap 912 200 || true
+            timeout 90 adb shell input tap 610 220 || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-27-tab-projects.png || true
             # The same three a little lower, for tabs sitting under a taller top bar.
-            timeout 90 adb shell input tap 1200 250 || true
+            timeout 90 adb shell input tap 1130 300 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-28-tab-a2.png || true
-            timeout 90 adb shell input tap 1056 250 || true
+            timeout 90 adb shell input tap 870 300 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-29-tab-b2.png || true
-            timeout 90 adb shell input tap 912 250 || true
+            timeout 90 adb shell input tap 610 300 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-29b-tab-c2.png || true
             timeout 90 adb logcat -d -v brief > shots/phone-logcat-walk.txt 2>&1 || true
@@ -378,9 +378,12 @@ jobs:
             timeout 90 adb shell input tap 640 234 || true
             sleep 12
             timeout 90 adb exec-out screencap -p > shots/tablet-32b-editor.png || true
-            timeout 90 adb shell input tap 1054 560 || true
+            timeout 90 adb shell input tap 1054 480 || true
             sleep 10
             timeout 90 adb exec-out screencap -p > shots/tablet-33-panel.png || true
+            timeout 90 adb shell input tap 1054 560 || true
+            sleep 8
+            timeout 90 adb exec-out screencap -p > shots/tablet-33b-panel.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-tablet-panel.xml >/dev/null 2>&1 || true
             timeout 90 adb shell cat /sdcard/ui-tablet-panel.xml > shots/tablet-33-panel-tree.xml 2>&1 || true
             timeout 90 adb logcat -d -v brief > shots/tablet-logcat.txt 2>&1 || true
