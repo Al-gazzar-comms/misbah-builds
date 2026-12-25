@@ -199,8 +199,15 @@ jobs:
           RUSTFLAGS: "-C debuginfo=0"
         run: |
           cargo build -p photocraft-android --target x86_64-linux-android
-          mkdir -p apk
+          mkdir -p apk apk-old
           OUT="$PWD/apk" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
+          # The same build under a lower version number, for the update gate's proof: the published
+          # version.json says 4.2.8, so a build that calls itself 4.0.0 must refuse to open. Packed
+          # here rather than inside the emulator step, where a second pack died without a message.
+          cp android/version.txt /tmp/version.bak
+          printf '4.0.0\n40000\n' > android/version.txt
+          OUT="$PWD/apk-old" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
+          cp /tmp/version.bak android/version.txt
 
       - name: Free disk space for the emulator
         # The x86_64 compile leaves a target directory of several gigabytes on a runner with about
@@ -319,49 +326,49 @@ jobs:
             timeout 90 adb shell uiautomator dump /sdcard/ui-editor.xml >/dev/null 2>&1 || true
             timeout 90 adb shell cat /sdcard/ui-editor.xml > shots/phone-22-editor-tree.xml 2>&1 || true
             # The panel opens on its own splash; its way in is the «ابدأ الإبداع» button.
-            timeout 90 adb shell input tap 867 477 || true
+            timeout 90 adb shell input tap 1013 466 || true
             sleep 8
             timeout 90 adb exec-out screencap -p > shots/phone-23-panel-splash.png || true
-            timeout 90 adb shell input tap 867 430 || true
+            timeout 90 adb shell input tap 1013 500 || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-23b-panel-splash2.png || true
             # If it is still on the splash, the panel scrolls: one swipe up, then the button again.
-            timeout 90 adb shell input swipe 860 520 860 200 400 || true
+            timeout 90 adb shell input swipe 1000 520 1000 200 400 || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-23c-panel-scrolled.png || true
-            timeout 90 adb shell input tap 867 480 || true
+            timeout 90 adb shell input tap 1013 470 || true
             sleep 12
             timeout 90 adb exec-out screencap -p > shots/phone-24-panel.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-panel.xml >/dev/null 2>&1 || true
             timeout 90 adb shell cat /sdcard/ui-panel.xml > shots/phone-24-panel-tree.xml 2>&1 || true
             # The panel's three tabs, right to left in Arabic: مختبر الصور, التوزيع الطباعي, المشاريع.
-            timeout 90 adb shell input tap 1130 220 || true
+            timeout 90 adb shell input tap 1130 120 || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-25-tab-photolab.png || true
-            timeout 90 adb shell input tap 870 220 || true
+            timeout 90 adb shell input tap 1020 120 || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-26-tab-distribution.png || true
-            timeout 90 adb shell input tap 610 220 || true
+            timeout 90 adb shell input tap 910 120 || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-27-tab-projects.png || true
             # The same three a little lower, for tabs sitting under a taller top bar.
-            timeout 90 adb shell input tap 1130 300 || true
+            timeout 90 adb shell input tap 1130 220 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-28-tab-a2.png || true
-            timeout 90 adb shell input tap 870 300 || true
+            timeout 90 adb shell input tap 1020 220 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-29-tab-b2.png || true
-            timeout 90 adb shell input tap 610 300 || true
+            timeout 90 adb shell input tap 910 220 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-29b-tab-c2.png || true
             # A narrow panel gets the bundle's own navigation as a fixed bar along its bottom edge.
             timeout 90 adb shell input tap 1130 580 || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-29c-nav-a.png || true
-            timeout 90 adb shell input tap 870 580 || true
+            timeout 90 adb shell input tap 1020 580 || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-29d-nav-b.png || true
-            timeout 90 adb shell input tap 610 580 || true
+            timeout 90 adb shell input tap 910 580 || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-29e-nav-c.png || true
             timeout 90 adb logcat -d -v brief > shots/phone-logcat-walk.txt 2>&1 || true
@@ -406,10 +413,10 @@ jobs:
             timeout 90 adb shell input tap 640 234 || true
             sleep 12
             timeout 90 adb exec-out screencap -p > shots/tablet-32b-editor.png || true
-            timeout 90 adb shell input tap 1054 480 || true
+            timeout 90 adb shell input tap 658 330 || true
             sleep 10
             timeout 90 adb exec-out screencap -p > shots/tablet-33-panel.png || true
-            timeout 90 adb shell input tap 1054 560 || true
+            timeout 90 adb shell input tap 658 380 || true
             sleep 8
             timeout 90 adb exec-out screencap -p > shots/tablet-33b-panel.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-tablet-panel.xml >/dev/null 2>&1 || true
@@ -425,10 +432,6 @@ jobs:
             timeout 20 adb shell ping -c 1 -W 2 8.8.8.8 > shots/60-network.txt 2>&1 || true
             timeout 90 adb shell wm size 720x1280 || true
             timeout 90 adb shell wm density 320 || true
-            cp android/version.txt /tmp/version.bak || true
-            printf '4.0.0\n40000\n' > android/version.txt || true
-            OUT="$PWD/apk-old" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64" > shots/40-repack.txt 2>&1 || true
-            cp /tmp/version.bak android/version.txt || true
             timeout 90 adb install -r -d apk-old/misbah-native.apk > shots/41-install-old.txt 2>&1 || true
             timeout 90 adb shell am force-stop com.misbah.design || true
             timeout 90 adb logcat -c || true
