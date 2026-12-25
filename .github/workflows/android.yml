@@ -341,6 +341,15 @@ jobs:
             timeout 90 adb exec-out screencap -p > shots/phone-24-panel.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-panel.xml >/dev/null 2>&1 || true
             timeout 90 adb shell cat /sdcard/ui-panel.xml > shots/phone-24-panel-tree.xml 2>&1 || true
+            # The handle the shell adds sits at the panel's left edge. Its position is in the shell's
+            # own log line, so the tap comes from there: the guessed tap missed it twice.
+            timeout 90 adb logcat -d -s MisbahShell:* > shots/phone-60-shell.txt 2>&1 || true
+            HANDLE=$(grep -o "panel handle at [0-9]*,[0-9]*" shots/phone-60-shell.txt | tail -1 | sed 's/.*at //')
+            HX=${HANDLE%%,*}
+            HY=${HANDLE#*,}
+            HX=${HX:-0}
+            HY=${HY:-0}
+            echo "handle=$HANDLE tap=$((HX+26)),$((HY+24))" > shots/phone-60-handle.txt
             # The panel's three tabs, right to left in Arabic: مختبر الصور, التوزيع الطباعي, المشاريع.
             timeout 90 adb shell input tap 1130 120 || true
             sleep 6
@@ -394,7 +403,7 @@ jobs:
             timeout 90 adb logcat -d -v brief | grep -i "autosave\|MisbahStorage\|backup:" > shots/phone-40-autosave-log.txt 2>&1 || true
             # The panel covers the right end of the menu bar, where «تعليمات» lives: the shell's handle
             # puts the panel down first, so the menus are clear for the shot as well as for the About.
-            timeout 90 adb shell input tap 440 312 || true
+            timeout 90 adb shell input tap $((HX+26)) $((HY+24)) || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-31b-panel-down.png || true
             timeout 90 adb shell input tap 818 32 || true
@@ -410,7 +419,7 @@ jobs:
             timeout 90 adb exec-out screencap -p > shots/phone-33-about.png || true
             timeout 90 adb shell input tap 640 60 || true
             sleep 4
-            timeout 90 adb shell input tap 440 312 || true
+            timeout 90 adb shell input tap $((HX+26)) $((HY+24)) || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-34-panel-back.png || true
             # ---- Arabic text the way a person types it: a real keyboard app injecting Unicode through
@@ -467,7 +476,7 @@ jobs:
             timeout 90 adb shell input keyevent 4 || true
             sleep 3
             # ---- the full pass: the design survives a restart, and the handle remembers
-            timeout 90 adb shell input tap 440 312 || true
+            timeout 90 adb shell input tap $((HX+26)) $((HY+24)) || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-70-panel-down-before-restart.png || true
             timeout 90 adb shell am force-stop com.misbah.design || true
