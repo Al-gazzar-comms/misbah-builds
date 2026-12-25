@@ -319,10 +319,17 @@ jobs:
             timeout 90 adb shell uiautomator dump /sdcard/ui-editor.xml >/dev/null 2>&1 || true
             timeout 90 adb shell cat /sdcard/ui-editor.xml > shots/phone-22-editor-tree.xml 2>&1 || true
             # The panel opens on its own splash; its way in is the «ابدأ الإبداع» button.
-            timeout 90 adb shell input tap 867 450 || true
+            timeout 90 adb shell input tap 867 477 || true
             sleep 8
             timeout 90 adb exec-out screencap -p > shots/phone-23-panel-splash.png || true
-            timeout 90 adb shell input tap 867 500 || true
+            timeout 90 adb shell input tap 867 430 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-23b-panel-splash2.png || true
+            # If it is still on the splash, the panel scrolls: one swipe up, then the button again.
+            timeout 90 adb shell input swipe 860 520 860 200 400 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-23c-panel-scrolled.png || true
+            timeout 90 adb shell input tap 867 480 || true
             sleep 12
             timeout 90 adb exec-out screencap -p > shots/phone-24-panel.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-panel.xml >/dev/null 2>&1 || true
@@ -347,6 +354,16 @@ jobs:
             timeout 90 adb shell input tap 610 300 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-29b-tab-c2.png || true
+            # A narrow panel gets the bundle's own navigation as a fixed bar along its bottom edge.
+            timeout 90 adb shell input tap 1130 580 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-29c-nav-a.png || true
+            timeout 90 adb shell input tap 870 580 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-29d-nav-b.png || true
+            timeout 90 adb shell input tap 610 580 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-29e-nav-c.png || true
             timeout 90 adb logcat -d -v brief > shots/phone-logcat-walk.txt 2>&1 || true
             # The Misbah tools window, bottom left.
             timeout 90 adb shell input tap 120 650 || true
@@ -355,6 +372,17 @@ jobs:
             timeout 90 adb shell input tap 120 650 || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-31-tools-closed.png || true
+            # The About window, from the Help menu at the top right of the editor («تعليمات» is the
+            # last menu in the RTL menu bar). One attempt: if the menu lands elsewhere, the shot shows
+            # that instead of the disclosure line.
+            timeout 90 adb shell input tap 818 32 || true
+            sleep 5
+            timeout 90 adb exec-out screencap -p > shots/phone-32-help-menu.png || true
+            timeout 90 adb shell input tap 700 210 || true
+            sleep 8
+            timeout 90 adb exec-out screencap -p > shots/phone-33-about.png || true
+            timeout 90 adb shell input tap 640 60 || true
+            sleep 4
             # ---- the same app at the tablet size, still offline for the same reason
             timeout 90 adb shell wm size 1280x800 || true
             timeout 90 adb shell wm density 160 || true
