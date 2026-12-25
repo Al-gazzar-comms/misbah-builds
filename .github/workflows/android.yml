@@ -231,8 +231,20 @@ jobs:
             timeout 90 adb shell settings put system user_rotation 1 || true
             timeout 90 adb shell am force-stop com.misbah.design || true
             timeout 90 adb logcat -c || true
+            # Three cold launches, each from a force-stop: one sample on a shared runner cannot tell an
+            # improvement from the runner's load.
+            for i in 1 2 3; do
+              timeout 90 adb shell am force-stop com.misbah.design || true
+              sleep 3
+              timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > "shots/phone-start-$i.txt" 2>&1 || true
+              sleep 6
+            done
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            sleep 3
+            timeout 90 adb logcat -c || true
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-start.txt 2>&1 || true
             sleep 12
+            timeout 90 adb exec-out screencap -p > shots/phone-00-entry.png || true
             timeout 90 adb exec-out screencap -p > shots/phone-10-home.png || true
             # The panel's first font row: one blind tap there downloads a font from the library and
             # registers it with the engine, which is the only way to prove that whole chain without a
