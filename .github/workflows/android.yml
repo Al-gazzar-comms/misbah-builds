@@ -344,12 +344,7 @@ jobs:
             # The handle the shell adds sits at the panel's left edge. Its position is in the shell's
             # own log line, so the tap comes from there: the guessed tap missed it twice.
             timeout 90 adb logcat -d -s MisbahShell:* > shots/phone-60-shell.txt 2>&1 || true
-            HANDLE=$(grep -o "panel handle at [0-9]*,[0-9]*" shots/phone-60-shell.txt | tail -1 | sed 's/.*at //')
-            HX=${HANDLE%%,*}
-            HY=${HANDLE#*,}
-            HX=${HX:-0}
-            HY=${HY:-0}
-            echo "handle=$HANDLE tap=$((HX+26)),$((HY+24))" > shots/phone-60-handle.txt
+            P=$(grep -o "panel handle at [0-9]*,[0-9]*" shots/phone-60-shell.txt 2>/dev/null | tail -1 | sed 's/.*at //'); HX=${P%%,*}; HY=${P#*,}; echo "handle=$P tap=$(( ${HX:-0} + 26 )),$(( ${HY:-0} + 24 ))" > shots/phone-60-handle.txt
             # The panel's three tabs, right to left in Arabic: مختبر الصور, التوزيع الطباعي, المشاريع.
             timeout 90 adb shell input tap 1130 120 || true
             sleep 6
@@ -403,7 +398,7 @@ jobs:
             timeout 90 adb logcat -d -v brief | grep -i "autosave\|MisbahStorage\|backup:" > shots/phone-40-autosave-log.txt 2>&1 || true
             # The panel covers the right end of the menu bar, where «تعليمات» lives: the shell's handle
             # puts the panel down first, so the menus are clear for the shot as well as for the About.
-            timeout 90 adb shell input tap $((HX+26)) $((HY+24)) || true
+            P=$(grep -o "panel handle at [0-9]*,[0-9]*" shots/phone-60-shell.txt 2>/dev/null | tail -1 | sed 's/.*at //'); HX=${P%%,*}; HY=${P#*,}; timeout 90 adb shell input tap $(( ${HX:-0} + 26 )) $(( ${HY:-0} + 24 )) || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-31b-panel-down.png || true
             timeout 90 adb shell input tap 818 32 || true
@@ -419,7 +414,7 @@ jobs:
             timeout 90 adb exec-out screencap -p > shots/phone-33-about.png || true
             timeout 90 adb shell input tap 640 60 || true
             sleep 4
-            timeout 90 adb shell input tap $((HX+26)) $((HY+24)) || true
+            P=$(grep -o "panel handle at [0-9]*,[0-9]*" shots/phone-60-shell.txt 2>/dev/null | tail -1 | sed 's/.*at //'); HX=${P%%,*}; HY=${P#*,}; timeout 90 adb shell input tap $(( ${HX:-0} + 26 )) $(( ${HY:-0} + 24 )) || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-34-panel-back.png || true
             # ---- Arabic text the way a person types it: a real keyboard app injecting Unicode through
@@ -436,30 +431,22 @@ jobs:
             timeout 90 adb shell ime enable com.android.adbkeyboard/.AdbIME > shots/phone-60-ime-enable.txt 2>&1 || true
             timeout 90 adb shell ime set com.android.adbkeyboard/.AdbIME >> shots/phone-60-ime-enable.txt 2>&1 || true
             timeout 60 adb shell ime list -a -s > shots/phone-60-ime-list-after.txt 2>&1 || true
-            if ! adb shell ime list -s 2>/dev/null | grep -q adbkeyboard; then
-              timeout 60 adb shell settings put secure enabled_input_methods com.android.adbkeyboard/.AdbIME >> shots/phone-60-ime-enable.txt 2>&1 || true
-              timeout 60 adb shell settings put secure default_input_method com.android.adbkeyboard/.AdbIME >> shots/phone-60-ime-enable.txt 2>&1 || true
-              timeout 60 adb shell settings get secure default_input_method >> shots/phone-60-ime-enable.txt 2>&1 || true
-            fi
+            adb shell ime list -s 2>/dev/null | grep -q adbkeyboard || { timeout 60 adb shell settings put secure enabled_input_methods com.android.adbkeyboard/.AdbIME >> shots/phone-60-ime-enable.txt 2>&1; timeout 60 adb shell settings put secure default_input_method com.android.adbkeyboard/.AdbIME >> shots/phone-60-ime-enable.txt 2>&1; timeout 60 adb shell settings get secure default_input_method >> shots/phone-60-ime-enable.txt 2>&1; } || true
             # ---- a Unicode string into the app through Android's own clipboard, since the keyboard
             # app refuses to be selected on this image. A twelve-line helper activity sets the
-            # clipboard from a base64 extra, so no shell can split the Arabic on the way in.
-            {
-              mkdir -p /tmp/clip/src/com/misbah/clip
-              echo "cGFja2FnZSBjb20ubWlzYmFoLmNsaXA7CgpwdWJsaWMgY2xhc3MgU2V0dGVyIGV4dGVuZHMgYW5kcm9pZC5hcHAuQWN0aXZpdHkgewogICAgQE92ZXJyaWRlCiAgICBwcm90ZWN0ZWQgdm9pZCBvbkNyZWF0ZShhbmRyb2lkLm9zLkJ1bmRsZSBzdGF0ZSkgewogICAgICAgIHN1cGVyLm9uQ3JlYXRlKHN0YXRlKTsKICAgICAgICBTdHJpbmcgYjY0ID0gZ2V0SW50ZW50KCkgPT0gbnVsbCA/IG51bGwgOiBnZXRJbnRlbnQoKS5nZXRTdHJpbmdFeHRyYSgiYjY0Iik7CiAgICAgICAgU3RyaW5nIHRleHQgPSAiIjsKICAgICAgICBpZiAoYjY0ICE9IG51bGwgJiYgIWI2NC5pc0VtcHR5KCkpIHsKICAgICAgICAgICAgdGV4dCA9IG5ldyBTdHJpbmcoYW5kcm9pZC51dGlsLkJhc2U2NC5kZWNvZGUoYjY0LCBhbmRyb2lkLnV0aWwuQmFzZTY0Lk5PX1dSQVApLAogICAgICAgICAgICAgICAgICAgIGphdmEubmlvLmNoYXJzZXQuU3RhbmRhcmRDaGFyc2V0cy5VVEZfOCk7CiAgICAgICAgfQogICAgICAgIGFuZHJvaWQuY29udGVudC5DbGlwYm9hcmRNYW5hZ2VyIGNtID0KICAgICAgICAgICAgICAgIChhbmRyb2lkLmNvbnRlbnQuQ2xpcGJvYXJkTWFuYWdlcikgZ2V0U3lzdGVtU2VydmljZShDTElQQk9BUkRfU0VSVklDRSk7CiAgICAgICAgY20uc2V0UHJpbWFyeUNsaXAoYW5kcm9pZC5jb250ZW50LkNsaXBEYXRhLm5ld1BsYWluVGV4dCgibWlzYmFoIiwgdGV4dCkpOwogICAgICAgIGFuZHJvaWQudXRpbC5Mb2cuaSgiTWlzYmFoQ2xpcCIsICJjbGlwYm9hcmQgc2V0OiAiICsgdGV4dC5sZW5ndGgoKSArICIgY2hhcnMiKTsKICAgICAgICBmaW5pc2goKTsKICAgIH0KfQo=" | base64 -d > /tmp/clip/src/com/misbah/clip/Setter.java
-              echo "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPG1hbmlmZXN0IHhtbG5zOmFuZHJvaWQ9Imh0dHA6Ly9zY2hlbWFzLmFuZHJvaWQuY29tL2Fway9yZXMvYW5kcm9pZCIgcGFja2FnZT0iY29tLm1pc2JhaC5jbGlwIj4KICA8dXNlcy1zZGsgYW5kcm9pZDptaW5TZGtWZXJzaW9uPSIyNCIgYW5kcm9pZDp0YXJnZXRTZGtWZXJzaW9uPSIzNCIgLz4KICA8YXBwbGljYXRpb24gYW5kcm9pZDpsYWJlbD0iTWlzYmFoQ2xpcCI+CiAgICA8YWN0aXZpdHkgYW5kcm9pZDpuYW1lPSIuU2V0dGVyIiBhbmRyb2lkOmV4cG9ydGVkPSJ0cnVlIiAvPgogIDwvYXBwbGljYXRpb24+CjwvbWFuaWZlc3Q+Cg==" | base64 -d > /tmp/clip/AndroidManifest.xml
-              BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-              AJ=$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)
-              echo "build-tools=$BT android.jar=$AJ"
-              javac -source 17 -target 17 -classpath "$AJ" -d /tmp/clip/classes /tmp/clip/src/com/misbah/clip/Setter.java
-              "$BT"/d8 --lib "$AJ" --output /tmp/clip/dex $(find /tmp/clip/classes -name '*.class')
-              "$BT"/aapt package -f -M /tmp/clip/AndroidManifest.xml -I "$AJ" -F /tmp/clip/unsigned.apk
-              ( cd /tmp/clip/dex && zip -q /tmp/clip/unsigned.apk classes.dex )
-              keytool -genkeypair -keystore /tmp/clip/ks.jks -storepass misbah -keypass misbah -alias k -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Misbah Clip" > /dev/null 2>&1
-              "$BT"/zipalign -f 4 /tmp/clip/unsigned.apk /tmp/clip/aligned.apk
-              "$BT"/apksigner sign --ks /tmp/clip/ks.jks --ks-pass pass:misbah --key-pass pass:misbah --out /tmp/clip/misbah-clip.apk /tmp/clip/aligned.apk
-              timeout 90 adb install -r /tmp/clip/misbah-clip.apk
-            } > shots/phone-59-clip-apk.txt 2>&1 || true
+            # clipboard from a base64 extra, so no shell can split the Arabic on the way in. The
+            # emulator runner runs this script one line at a time, so nothing here spans two lines.
+            mkdir -p /tmp/clip/src/com/misbah/clip > shots/phone-59-clip-apk.txt 2>&1 || true
+            echo "cGFja2FnZSBjb20ubWlzYmFoLmNsaXA7CgpwdWJsaWMgY2xhc3MgU2V0dGVyIGV4dGVuZHMgYW5kcm9pZC5hcHAuQWN0aXZpdHkgewogICAgQE92ZXJyaWRlCiAgICBwcm90ZWN0ZWQgdm9pZCBvbkNyZWF0ZShhbmRyb2lkLm9zLkJ1bmRsZSBzdGF0ZSkgewogICAgICAgIHN1cGVyLm9uQ3JlYXRlKHN0YXRlKTsKICAgICAgICBTdHJpbmcgYjY0ID0gZ2V0SW50ZW50KCkgPT0gbnVsbCA/IG51bGwgOiBnZXRJbnRlbnQoKS5nZXRTdHJpbmdFeHRyYSgiYjY0Iik7CiAgICAgICAgU3RyaW5nIHRleHQgPSAiIjsKICAgICAgICBpZiAoYjY0ICE9IG51bGwgJiYgIWI2NC5pc0VtcHR5KCkpIHsKICAgICAgICAgICAgdGV4dCA9IG5ldyBTdHJpbmcoYW5kcm9pZC51dGlsLkJhc2U2NC5kZWNvZGUoYjY0LCBhbmRyb2lkLnV0aWwuQmFzZTY0Lk5PX1dSQVApLAogICAgICAgICAgICAgICAgICAgIGphdmEubmlvLmNoYXJzZXQuU3RhbmRhcmRDaGFyc2V0cy5VVEZfOCk7CiAgICAgICAgfQogICAgICAgIGFuZHJvaWQuY29udGVudC5DbGlwYm9hcmRNYW5hZ2VyIGNtID0KICAgICAgICAgICAgICAgIChhbmRyb2lkLmNvbnRlbnQuQ2xpcGJvYXJkTWFuYWdlcikgZ2V0U3lzdGVtU2VydmljZShDTElQQk9BUkRfU0VSVklDRSk7CiAgICAgICAgY20uc2V0UHJpbWFyeUNsaXAoYW5kcm9pZC5jb250ZW50LkNsaXBEYXRhLm5ld1BsYWluVGV4dCgibWlzYmFoIiwgdGV4dCkpOwogICAgICAgIGFuZHJvaWQudXRpbC5Mb2cuaSgiTWlzYmFoQ2xpcCIsICJjbGlwYm9hcmQgc2V0OiAiICsgdGV4dC5sZW5ndGgoKSArICIgY2hhcnMiKTsKICAgICAgICBmaW5pc2goKTsKICAgIH0KfQo=" | base64 -d > /tmp/clip/src/com/misbah/clip/Setter.java >> shots/phone-59-clip-apk.txt 2>&1 || true
+            echo "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPG1hbmlmZXN0IHhtbG5zOmFuZHJvaWQ9Imh0dHA6Ly9zY2hlbWFzLmFuZHJvaWQuY29tL2Fway9yZXMvYW5kcm9pZCIgcGFja2FnZT0iY29tLm1pc2JhaC5jbGlwIj4KICA8dXNlcy1zZGsgYW5kcm9pZDptaW5TZGtWZXJzaW9uPSIyNCIgYW5kcm9pZDp0YXJnZXRTZGtWZXJzaW9uPSIzNCIgLz4KICA8YXBwbGljYXRpb24gYW5kcm9pZDpsYWJlbD0iTWlzYmFoQ2xpcCI+CiAgICA8YWN0aXZpdHkgYW5kcm9pZDpuYW1lPSIuU2V0dGVyIiBhbmRyb2lkOmV4cG9ydGVkPSJ0cnVlIiAvPgogIDwvYXBwbGljYXRpb24+CjwvbWFuaWZlc3Q+Cg==" | base64 -d > /tmp/clip/AndroidManifest.xml >> shots/phone-59-clip-apk.txt 2>&1 || true
+            javac -source 17 -target 17 -classpath "$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)" -d /tmp/clip/classes /tmp/clip/src/com/misbah/clip/Setter.java >> shots/phone-59-clip-apk.txt 2>&1 || true
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"/d8 --lib "$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)" --output /tmp/clip/dex /tmp/clip/classes/com/misbah/clip/Setter.class >> shots/phone-59-clip-apk.txt 2>&1 || true
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"/aapt package -f -M /tmp/clip/AndroidManifest.xml -I "$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)" -F /tmp/clip/unsigned.apk >> shots/phone-59-clip-apk.txt 2>&1 || true
+            cd /tmp/clip/dex; zip -q /tmp/clip/unsigned.apk classes.dex >> /workspace/shots/phone-59-clip-apk.txt 2>&1 || true
+            keytool -genkeypair -keystore /tmp/clip/ks.jks -storepass misbah -keypass misbah -alias k -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Misbah Clip" >> shots/phone-59-clip-apk.txt 2>&1 || true
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"/zipalign -f 4 /tmp/clip/unsigned.apk /tmp/clip/aligned.apk >> shots/phone-59-clip-apk.txt 2>&1 || true
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"/apksigner sign --ks /tmp/clip/ks.jks --ks-pass pass:misbah --key-pass pass:misbah --out /tmp/clip/misbah-clip.apk /tmp/clip/aligned.apk >> shots/phone-59-clip-apk.txt 2>&1 || true
+            timeout 90 adb install -r /tmp/clip/misbah-clip.apk >> shots/phone-59-clip-apk.txt 2>&1 || true
             # the app's own Arabic tools window, bottom left, and its text box
             timeout 90 adb shell input tap 200 575 || true
             sleep 5
@@ -475,8 +462,7 @@ jobs:
             timeout 90 adb exec-out screencap -p > shots/phone-61c-ascii-box.png || true
             # Base64 first: an Arabic string in an adb shell argument is split by the device's own
             # shell, which is what turned last run's broadcast into a package name.
-            AR_B64=$(printf 'مرحبا بالعالم من مصباح' | base64 -w0)
-            timeout 90 adb shell am broadcast -a ADB_INPUT_B64 --es msg "$AR_B64" > shots/phone-62-broadcast-tools.txt 2>&1 || true
+            AR=$(printf 'مرحبا بالعالم من مصباح' | base64 -w0); timeout 90 adb shell am broadcast -a ADB_INPUT_B64 --es msg "$AR" > shots/phone-62-broadcast-tools.txt 2>&1 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-62-arabic-tools-typed.png || true
             # and the same text as a plain string, quoted for the device's shell, as a second road
@@ -488,7 +474,7 @@ jobs:
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-62d-ascii-typed.png || true
             # the clipboard road: Android's own clipboard, pasted with Ctrl+V into the focused box
-            timeout 90 adb shell am start -n com.misbah.clip/.Setter --es b64 "$AR_B64" > shots/phone-62c-clip.txt 2>&1 || true
+            AR=$(printf 'مرحبا بالعالم من مصباح' | base64 -w0); timeout 90 adb shell am start -n com.misbah.clip/.Setter --es b64 "$AR" > shots/phone-62c-clip.txt 2>&1 || true
             sleep 3
             timeout 90 adb shell input keycombination 113 50 >> shots/phone-62c-clip.txt 2>&1 || true
             sleep 6
@@ -499,10 +485,9 @@ jobs:
             sleep 3
             timeout 90 adb shell input tap 300 320 || true
             sleep 4
-            CV_B64=$(printf 'نص عربي' | base64 -w0)
-            timeout 90 adb shell am broadcast -a ADB_INPUT_B64 --es msg "$CV_B64" > shots/phone-63-broadcast-canvas.txt 2>&1 || true
+            CV=$(printf 'نص عربي' | base64 -w0); timeout 90 adb shell am broadcast -a ADB_INPUT_B64 --es msg "$CV" > shots/phone-63-broadcast-canvas.txt 2>&1 || true
             sleep 4
-            timeout 90 adb shell am start -n com.misbah.clip/.Setter --es b64 "$CV_B64" >> shots/phone-62c-clip.txt 2>&1 || true
+            CV=$(printf 'نص عربي' | base64 -w0); timeout 90 adb shell am start -n com.misbah.clip/.Setter --es b64 "$CV" >> shots/phone-62c-clip.txt 2>&1 || true
             sleep 2
             timeout 90 adb shell input keycombination 113 50 >> shots/phone-62c-clip.txt 2>&1 || true
             sleep 6
@@ -517,7 +502,7 @@ jobs:
             timeout 90 adb shell input keyevent 4 || true
             sleep 3
             # ---- the full pass: the design survives a restart, and the handle remembers
-            timeout 90 adb shell input tap $((HX+26)) $((HY+24)) || true
+            P=$(grep -o "panel handle at [0-9]*,[0-9]*" shots/phone-60-shell.txt 2>/dev/null | tail -1 | sed 's/.*at //'); HX=${P%%,*}; HY=${P#*,}; timeout 90 adb shell input tap $(( ${HX:-0} + 26 )) $(( ${HY:-0} + 24 )) || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-70-panel-down-before-restart.png || true
             timeout 90 adb shell am force-stop com.misbah.design || true
@@ -553,37 +538,31 @@ jobs:
             timeout 90 adb logcat -d -v brief > shots/phone-76-export-log.txt 2>&1 || true
             { adb shell ls -l /sdcard/Download /sdcard/Pictures /sdcard/Documents 2>&1; adb shell ls -l /storage/emulated/0/Android/data/com.misbah.design/files 2>&1; } > shots/phone-77-export-files.txt || true
             adb shell "ls /sdcard/Download/*.png /sdcard/Pictures/*.png /sdcard/Documents/*.png 2>/dev/null" > shots/phone-77-export-paths.txt || true
-            while read -r f; do
-              [ -n "$f" ] && timeout 60 adb pull "$f" "shots/exported-$(basename "$f")" || true
-            done < shots/phone-77-export-paths.txt
+            cat shots/phone-77-export-paths.txt | while read -r f; do timeout 60 adb pull "$f" "shots/exported-$(basename "$f")" >> shots/phone-77-export-pull.txt 2>&1; done || true
             # ---- the storage half, exercised for real. The only token the app can get comes from
-            # Google sign-in, and the emulator has no Google account; the Firebase project does allow
+            # Google sign-in and the emulator has no Google account; the Firebase project allows
             # anonymous sign-in, so a throwaway Firebase user mints a real ID token, the debuggable
-            # capture build is handed it, and the queue flushes against the live relay.
-            STOK=$(curl -s --max-time 30 -X POST "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=AIzaSyDsixotpMIDvnKnV6kF_3TbB1X4VJxunUc" -H 'Content-Type: application/json' -d '{"returnSecureToken":true}' | sed -n 's/.*"idToken": *"\([^"]*\)".*/\1/p')
-            echo "anon token length ${#STOK}" > shots/phone-80-storage.txt
-            if [ -n "$STOK" ]; then
-              timeout 90 adb shell am force-stop com.misbah.design || true
-              sleep 2
-              printf '%s' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"id-token\">$STOK</string><string name=\"email\">probe@misbah.local</string></map>" > /tmp/misbah-sign-in.xml
-              timeout 90 adb push /tmp/misbah-sign-in.xml /data/local/tmp/misbah-sign-in.xml >> shots/phone-80-storage.txt 2>&1 || true
-              timeout 90 adb shell "run-as com.misbah.design mkdir -p shared_prefs" >> shots/phone-80-storage.txt 2>&1 || true
-              timeout 90 adb shell "run-as com.misbah.design sh -c 'cat /data/local/tmp/misbah-sign-in.xml > shared_prefs/misbah-sign-in.xml'" >> shots/phone-80-storage.txt 2>&1 || true
-              timeout 90 adb shell "run-as com.misbah.design sh -c 'cat shared_prefs/misbah-sign-in.xml'" >> shots/phone-80-storage.txt 2>&1 || true
-              timeout 90 adb logcat -c || true
-              timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity >> shots/phone-80-storage.txt 2>&1 || true
-              sleep 25
-              timeout 90 adb exec-out screencap -p > shots/phone-80-signed-in-home.png || true
-              timeout 90 adb logcat -d -s MisbahStorage:* MisbahSignIn:* photocraft_android:* > shots/phone-80-storage-log.txt 2>&1 || true
-              { echo "--- usage"; curl -s --max-time 30 -H "Authorization: Bearer $STOK" https://misbah-storage-relay.masbah-fonts.workers.dev/usage; echo; echo "--- files"; curl -s --max-time 30 -H "Authorization: Bearer $STOK" "https://misbah-storage-relay.masbah-fonts.workers.dev/files?limit=5"; echo; } > shots/phone-81-storage-verify.txt 2>&1 || true
-              cat shots/phone-81-storage-verify.txt >> shots/phone-80-storage.txt
-              FID=$(sed -n 's/.*"fileId":"\([^"]*\)".*/\1/p' shots/phone-81-storage-verify.txt | head -1)
-              if [ -n "$FID" ]; then
-                curl -s --max-time 30 -H "Authorization: Bearer $STOK" -o /tmp/restored.pcraft "https://misbah-storage-relay.masbah-fonts.workers.dev/file/$FID" || true
-                ls -l /tmp/restored.pcraft >> shots/phone-80-storage.txt 2>&1 || true
-                curl -s --max-time 20 -X DELETE -H "Authorization: Bearer $STOK" "https://misbah-storage-relay.masbah-fonts.workers.dev/file/$FID" > shots/phone-82-storage-cleanup.txt 2>&1 || true
-              fi
-            fi
+            # capture build is handed it, and the queue flushes against the live relay. One line per
+            # step: the runner runs this script a line at a time, so nothing spans two lines and
+            # nothing is kept in a shell variable.
+            curl -s --max-time 30 -X POST "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=AIzaSyDsixotpMIDvnKnV6kF_3TbB1X4VJxunUc" -H "Content-Type: application/json" -d "{\"returnSecureToken\":true}" | sed -n "s/.*\"idToken\": *\"\([^\"]*\)\".*/\1/p" > /tmp/stok.txt || true
+            wc -c /tmp/stok.txt > shots/phone-80-storage.txt || true
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            printf "%s" "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"id-token\">$(cat /tmp/stok.txt)</string><string name=\"email\">probe@misbah.local</string></map>" > /tmp/misbah-sign-in.xml || true
+            timeout 90 adb push /tmp/misbah-sign-in.xml /data/local/tmp/misbah-sign-in.xml >> shots/phone-80-storage.txt 2>&1 || true
+            timeout 90 adb shell "run-as com.misbah.design mkdir -p shared_prefs" >> shots/phone-80-storage.txt 2>&1 || true
+            timeout 90 adb shell "run-as com.misbah.design sh -c 'cat /data/local/tmp/misbah-sign-in.xml > shared_prefs/misbah-sign-in.xml'" >> shots/phone-80-storage.txt 2>&1 || true
+            timeout 90 adb shell "run-as com.misbah.design sh -c 'wc -c shared_prefs/misbah-sign-in.xml'" >> shots/phone-80-storage.txt 2>&1 || true
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity >> shots/phone-80-storage.txt 2>&1 || true
+            sleep 25
+            timeout 90 adb exec-out screencap -p > shots/phone-80-signed-in-home.png || true
+            timeout 90 adb logcat -d -s MisbahStorage:* MisbahSignIn:* photocraft_android:* > shots/phone-80-storage-log.txt 2>&1 || true
+            curl -s --max-time 30 -H "Authorization: Bearer $(cat /tmp/stok.txt)" https://misbah-storage-relay.masbah-fonts.workers.dev/usage > shots/phone-81-storage-verify.txt 2>&1 || true
+            curl -s --max-time 30 -H "Authorization: Bearer $(cat /tmp/stok.txt)" "https://misbah-storage-relay.masbah-fonts.workers.dev/files?limit=5" >> shots/phone-81-storage-verify.txt 2>&1 || true
+            curl -s --max-time 30 -H "Authorization: Bearer $(cat /tmp/stok.txt)" -o /tmp/restored.pcraft "https://misbah-storage-relay.masbah-fonts.workers.dev/file/$(sed -n 's/.*\"fileId\":\"\([^\"]*\)\".*/\1/p' shots/phone-81-storage-verify.txt | head -1)" >> shots/phone-81-storage-verify.txt 2>&1 || true
+            ls -l /tmp/restored.pcraft >> shots/phone-81-storage-verify.txt 2>&1 || true
+            curl -s --max-time 20 -X DELETE -H "Authorization: Bearer $(cat /tmp/stok.txt)" "https://misbah-storage-relay.masbah-fonts.workers.dev/file/$(sed -n 's/.*\"fileId\":\"\([^\"]*\)\".*/\1/p' shots/phone-81-storage-verify.txt | head -1)" > shots/phone-82-storage-cleanup.txt 2>&1 || true
             # ---- the same app at the tablet size, still offline for the same reason
             timeout 90 adb shell wm size 1280x800 || true
             timeout 90 adb shell wm density 160 || true
