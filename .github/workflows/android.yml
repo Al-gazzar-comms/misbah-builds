@@ -441,6 +441,25 @@ jobs:
               timeout 60 adb shell settings put secure default_input_method com.android.adbkeyboard/.AdbIME >> shots/phone-60-ime-enable.txt 2>&1 || true
               timeout 60 adb shell settings get secure default_input_method >> shots/phone-60-ime-enable.txt 2>&1 || true
             fi
+            # ---- a Unicode string into the app through Android's own clipboard, since the keyboard
+            # app refuses to be selected on this image. A twelve-line helper activity sets the
+            # clipboard from a base64 extra, so no shell can split the Arabic on the way in.
+            {
+              mkdir -p /tmp/clip/src/com/misbah/clip
+              echo "cGFja2FnZSBjb20ubWlzYmFoLmNsaXA7CgpwdWJsaWMgY2xhc3MgU2V0dGVyIGV4dGVuZHMgYW5kcm9pZC5hcHAuQWN0aXZpdHkgewogICAgQE92ZXJyaWRlCiAgICBwcm90ZWN0ZWQgdm9pZCBvbkNyZWF0ZShhbmRyb2lkLm9zLkJ1bmRsZSBzdGF0ZSkgewogICAgICAgIHN1cGVyLm9uQ3JlYXRlKHN0YXRlKTsKICAgICAgICBTdHJpbmcgYjY0ID0gZ2V0SW50ZW50KCkgPT0gbnVsbCA/IG51bGwgOiBnZXRJbnRlbnQoKS5nZXRTdHJpbmdFeHRyYSgiYjY0Iik7CiAgICAgICAgU3RyaW5nIHRleHQgPSAiIjsKICAgICAgICBpZiAoYjY0ICE9IG51bGwgJiYgIWI2NC5pc0VtcHR5KCkpIHsKICAgICAgICAgICAgdGV4dCA9IG5ldyBTdHJpbmcoYW5kcm9pZC51dGlsLkJhc2U2NC5kZWNvZGUoYjY0LCBhbmRyb2lkLnV0aWwuQmFzZTY0Lk5PX1dSQVApLAogICAgICAgICAgICAgICAgICAgIGphdmEubmlvLmNoYXJzZXQuU3RhbmRhcmRDaGFyc2V0cy5VVEZfOCk7CiAgICAgICAgfQogICAgICAgIGFuZHJvaWQuY29udGVudC5DbGlwYm9hcmRNYW5hZ2VyIGNtID0KICAgICAgICAgICAgICAgIChhbmRyb2lkLmNvbnRlbnQuQ2xpcGJvYXJkTWFuYWdlcikgZ2V0U3lzdGVtU2VydmljZShDTElQQk9BUkRfU0VSVklDRSk7CiAgICAgICAgY20uc2V0UHJpbWFyeUNsaXAoYW5kcm9pZC5jb250ZW50LkNsaXBEYXRhLm5ld1BsYWluVGV4dCgibWlzYmFoIiwgdGV4dCkpOwogICAgICAgIGFuZHJvaWQudXRpbC5Mb2cuaSgiTWlzYmFoQ2xpcCIsICJjbGlwYm9hcmQgc2V0OiAiICsgdGV4dC5sZW5ndGgoKSArICIgY2hhcnMiKTsKICAgICAgICBmaW5pc2goKTsKICAgIH0KfQo=" | base64 -d > /tmp/clip/src/com/misbah/clip/Setter.java
+              echo "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPG1hbmlmZXN0IHhtbG5zOmFuZHJvaWQ9Imh0dHA6Ly9zY2hlbWFzLmFuZHJvaWQuY29tL2Fway9yZXMvYW5kcm9pZCIgcGFja2FnZT0iY29tLm1pc2JhaC5jbGlwIj4KICA8dXNlcy1zZGsgYW5kcm9pZDptaW5TZGtWZXJzaW9uPSIyNCIgYW5kcm9pZDp0YXJnZXRTZGtWZXJzaW9uPSIzNCIgLz4KICA8YXBwbGljYXRpb24gYW5kcm9pZDpsYWJlbD0iTWlzYmFoQ2xpcCI+CiAgICA8YWN0aXZpdHkgYW5kcm9pZDpuYW1lPSIuU2V0dGVyIiBhbmRyb2lkOmV4cG9ydGVkPSJ0cnVlIiAvPgogIDwvYXBwbGljYXRpb24+CjwvbWFuaWZlc3Q+Cg==" | base64 -d > /tmp/clip/AndroidManifest.xml
+              BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+              AJ=$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)
+              echo "build-tools=$BT android.jar=$AJ"
+              javac -source 17 -target 17 -classpath "$AJ" -d /tmp/clip/classes /tmp/clip/src/com/misbah/clip/Setter.java
+              "$BT"/d8 --lib "$AJ" --output /tmp/clip/dex $(find /tmp/clip/classes -name '*.class')
+              "$BT"/aapt package -f -M /tmp/clip/AndroidManifest.xml -I "$AJ" -F /tmp/clip/unsigned.apk
+              ( cd /tmp/clip/dex && zip -q /tmp/clip/unsigned.apk classes.dex )
+              keytool -genkeypair -keystore /tmp/clip/ks.jks -storepass misbah -keypass misbah -alias k -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Misbah Clip" > /dev/null 2>&1
+              "$BT"/zipalign -f 4 /tmp/clip/unsigned.apk /tmp/clip/aligned.apk
+              "$BT"/apksigner sign --ks /tmp/clip/ks.jks --ks-pass pass:misbah --key-pass pass:misbah --out /tmp/clip/misbah-clip.apk /tmp/clip/aligned.apk
+              timeout 90 adb install -r /tmp/clip/misbah-clip.apk
+            } > shots/phone-59-clip-apk.txt 2>&1 || true
             # the app's own Arabic tools window, bottom left, and its text box
             timeout 90 adb shell input tap 200 575 || true
             sleep 5
@@ -449,6 +468,11 @@ jobs:
             timeout 90 adb shell input tap 800 300 || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-61b-box-focused.png || true
+            # plain ASCII typed straight in: if this lands, the box and the app's text path work and
+            # only the Unicode road is in question.
+            timeout 90 adb shell input text misbah > shots/phone-61c-input-text.txt 2>&1 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-61c-ascii-box.png || true
             # Base64 first: an Arabic string in an adb shell argument is split by the device's own
             # shell, which is what turned last run's broadcast into a package name.
             AR_B64=$(printf 'مرحبا بالعالم من مصباح' | base64 -w0)
@@ -458,6 +482,17 @@ jobs:
             # and the same text as a plain string, quoted for the device's shell, as a second road
             timeout 90 adb shell am broadcast -a ADB_INPUT_TEXT --es msg "'مرحبا بالعالم من مصباح'" > shots/phone-62b-broadcast-tools.txt 2>&1 || true
             sleep 5
+            # plain ASCII through the same receiver: if this does not land either, the keyboard app's
+            # receiver is not running at all, and the reason is the keyboard and not the app.
+            timeout 90 adb shell am broadcast -a ADB_INPUT_TEXT --es msg misbah > shots/phone-62d-broadcast-ascii.txt 2>&1 || true
+            sleep 4
+            timeout 90 adb exec-out screencap -p > shots/phone-62d-ascii-typed.png || true
+            # the clipboard road: Android's own clipboard, pasted with Ctrl+V into the focused box
+            timeout 90 adb shell am start -n com.misbah.clip/.Setter --es b64 "$AR_B64" > shots/phone-62c-clip.txt 2>&1 || true
+            sleep 3
+            timeout 90 adb shell input keycombination 113 50 >> shots/phone-62c-clip.txt 2>&1 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-62c-arabic-paste.png || true
             timeout 90 adb exec-out screencap -p > shots/phone-62-arabic-tools-typed.png || true
             # a text layer on the canvas: the T tool, a click where the text should start, then the IME
             timeout 90 adb shell input tap 35 460 || true
@@ -466,6 +501,12 @@ jobs:
             sleep 4
             CV_B64=$(printf 'نص عربي' | base64 -w0)
             timeout 90 adb shell am broadcast -a ADB_INPUT_B64 --es msg "$CV_B64" > shots/phone-63-broadcast-canvas.txt 2>&1 || true
+            sleep 4
+            timeout 90 adb shell am start -n com.misbah.clip/.Setter --es b64 "$CV_B64" >> shots/phone-62c-clip.txt 2>&1 || true
+            sleep 2
+            timeout 90 adb shell input keycombination 113 50 >> shots/phone-62c-clip.txt 2>&1 || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-63b-arabic-canvas-paste.png || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-63-arabic-canvas.png || true
             # and a paste, which reaches the same text event by another road
@@ -510,6 +551,11 @@ jobs:
             sleep 10
             timeout 90 adb exec-out screencap -p > shots/phone-76-export-done.png || true
             timeout 90 adb logcat -d -v brief > shots/phone-76-export-log.txt 2>&1 || true
+            { adb shell ls -l /sdcard/Download /sdcard/Pictures /sdcard/Documents 2>&1; adb shell ls -l /storage/emulated/0/Android/data/com.misbah.design/files 2>&1; } > shots/phone-77-export-files.txt || true
+            adb shell "ls /sdcard/Download/*.png /sdcard/Pictures/*.png /sdcard/Documents/*.png 2>/dev/null" > shots/phone-77-export-paths.txt || true
+            while read -r f; do
+              [ -n "$f" ] && timeout 60 adb pull "$f" "shots/exported-$(basename "$f")" || true
+            done < shots/phone-77-export-paths.txt
             # ---- the same app at the tablet size, still offline for the same reason
             timeout 90 adb shell wm size 1280x800 || true
             timeout 90 adb shell wm density 160 || true
