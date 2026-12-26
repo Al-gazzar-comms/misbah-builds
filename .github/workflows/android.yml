@@ -42,7 +42,7 @@ jobs:
           # emulator, so the walk renders the same source for the emulator's ABI. This was pinned
           # to the 4.3.1 commit and stayed there while main moved: every walk since has been
           # photographing old code, which is why fixes looked like they had not landed.
-          ref: de6e18705741a79e3caf8670dffc518e94f84b74
+          ref: 9bef8b3cc49765b95d223171cf12306a6ca6313f
 
       - name: Rust 1.100.0 with the emulator target
         run: |
@@ -305,14 +305,21 @@ jobs:
             sleep 6
             # A document first: the editor, its menu bar and a canvas only exist after one is
             # created, and the last runs typed and looked for About on the start screen.
+            # The app takes its time opening the dialog, so the script waits for the screen to
+            # change instead of guessing a duration: every failed step tonight was the script
+            # outrunning the app.
+            timeout 90 adb exec-out screencap -p > /tmp/base.png || true
+            BASE=$(md5sum /tmp/base.png | cut -d' ' -f1); echo "base=$BASE" > shots/phone-59-waits.txt
             timeout 90 adb shell input tap 241 191 || true
-            sleep 12
+            i=0; while [ $i -lt 25 ]; do timeout 90 adb exec-out screencap -p > /tmp/now.png; M=$(md5sum /tmp/now.png | cut -d' ' -f1); if [ "$M" != "$BASE" ]; then break; fi; i=$((i+1)); sleep 2; done; echo "dialog after $((i*2))s" >> shots/phone-59-waits.txt
+            sleep 3
             # The New Document dialog: Arabic now, and with no chip over it.
             timeout 90 adb exec-out screencap -p > shots/phone-59-dialog.png || true
             timeout 90 adb shell input tap 1146 474 || true
-            sleep 12
+            D=$(md5sum /tmp/now.png | cut -d' ' -f1); i=0; while [ $i -lt 25 ]; do timeout 90 adb exec-out screencap -p > /tmp/after.png; A=$(md5sum /tmp/after.png | cut -d' ' -f1); if [ "$A" != "$D" ]; then break; fi; i=$((i+1)); sleep 2; done; echo "canvas after $((i*2))s" >> shots/phone-59-waits.txt
+            sleep 3
             timeout 90 adb exec-out screencap -p > shots/phone-59-document.png || true
-            sleep 6
+            sleep 2
             timeout 90 adb exec-out screencap -p > shots/phone-59b-doc-open.png || true
             # The panel's tab bar is the way into every section, and on a phone it used to scroll
             # away. Scroll the panel's page back to the top and photograph the bar where it is.
