@@ -38,10 +38,11 @@ jobs:
           # The source lives in the private repository; this one holds the workflow only.
           repository: Al-gazzar-comms/misbah-native
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
-          # The exact source the published 4.3.1 was built from. The published APK itself is
-          # arm64/armv7 and cannot run on this x86_64 emulator, so the walk renders the same
-          # source for the emulator's ABI.
-          ref: 56a33231cd8dfa74904eba3a5ece6bcf3a01f6e6
+          # The source the published APK itself is arm64/armv7 and cannot run on this x86_64
+          # emulator, so the walk renders the same source for the emulator's ABI. This was pinned
+          # to the 4.3.1 commit and stayed there while main moved: every walk since has been
+          # photographing old code, which is why fixes looked like they had not landed.
+          ref: de6e187
 
       - name: Rust 1.100.0 with the emulator target
         run: |
