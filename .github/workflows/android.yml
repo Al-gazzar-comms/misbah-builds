@@ -183,36 +183,44 @@ jobs:
             timeout 90 adb shell run-as com.misbah.design ls -la files/panels > shots/12-panels-dir.txt 2>&1 || true
             # The panel's own window is a WebView; its handle is at the left edge, logged by the shell.
             timeout 90 adb logcat -d -s MisbahShell:* > shots/12-shell.txt 2>&1 || true
-            # ---- the window. The menu bar is Arabic and reads right to left: «ملف» is the first
-            # menu at the right end. A tap that opens nothing is not repeated blindly - the app's
-            # own log line "dialogs: open=true" is what decides, and the next candidate is tried
-            # only while that line is missing.
-            timeout 90 adb shell logcat -c || true
+            # ---- the window. Two things went wrong in the last run: the display rotated under the
+            # taps, and one tap put the app in the background. So the orientation is forced and
+            # written down, the app is brought to the front before every attempt, and the app's own
+            # log line "dialogs: open=true" is what decides whether an attempt worked.
+            timeout 90 adb shell settings put system accelerometer_rotation 0 || true
+            timeout 90 adb shell settings put system user_rotation 1 || true
+            timeout 90 adb shell dumpsys input | grep -m1 -i "SurfaceOrientation" > shots/13-orientation.txt 2>&1 || true
+            timeout 90 adb shell wm size >> shots/13-orientation.txt 2>&1 || true
+            timeout 90 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true
+            sleep 4
+            timeout 90 adb shell dumpsys activity activities | grep -m1 -i "mResumedActivity" > shots/13-foreground.txt 2>&1 || true
+            timeout 90 adb logcat -c || true
             timeout 90 adb exec-out screencap -p > /tmp/base.png || true
             BASE=$(md5sum /tmp/base.png | cut -d' ' -f1); echo "base=$BASE" > shots/13-waits.txt
-            timeout 90 adb logcat -d | grep -c "document(s) open" > shots/13-docs-before.txt 2>&1 || true
-            timeout 90 adb logcat -d | grep "document(s) open" | tail -2 >> shots/13-docs-before.txt 2>&1 || true
+            # Attempt 1: the File menu, then Enter - the first item of a menu is its own first
+            # command, and Enter activates whatever the menu has highlighted, so no second guess.
             timeout 90 adb shell input tap 127 30 || true
             sleep 3
-            timeout 90 adb exec-out screencap -p > shots/13-file-menu.png || true
-            timeout 90 adb shell input tap 127 70 || true
+            timeout 90 adb exec-out screencap -p > shots/13a-menu.png || true
+            timeout 90 adb shell input keyevent 66 || true
             sleep 4
             timeout 90 adb logcat -d | grep "dialogs: open=" | tail -2 > shots/13-open-1.txt 2>&1 || true
-            if ! grep -q "open=true" shots/13-open-1.txt; then timeout 90 adb shell input tap 241 191 || true; sleep 4; timeout 90 adb logcat -d | grep "dialogs: open=" | tail -2 > shots/13-open-2.txt 2>&1 || true; fi
-            i=0; while [ $i -lt 10 ]; do timeout 90 adb exec-out screencap -p > /tmp/now.png; M=$(md5sum /tmp/now.png | cut -d' ' -f1); if [ "$M" != "$BASE" ]; then break; fi; i=$((i+1)); sleep 2; done; echo "screen changed after $((i*2))s" >> shots/13-waits.txt
-            sleep 2
+            # Attempt 2: the same menu, then the first item by coordinate.
+            if ! grep -q "open=true" shots/13-open-1.txt; then timeout 90 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true; sleep 3; timeout 90 adb shell input tap 127 30 || true; sleep 2; timeout 90 adb shell input tap 127 70 || true; sleep 4; timeout 90 adb logcat -d | grep "dialogs: open=" | tail -2 > shots/13-open-2.txt 2>&1 || true; fi
+            # Attempt 3: the toolbar button the old walk used.
+            if ! grep -q "open=true" shots/13-open-1.txt && ! grep -q "open=true" shots/13-open-2.txt; then timeout 90 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true; sleep 3; timeout 90 adb shell input tap 241 191 || true; sleep 4; timeout 90 adb logcat -d | grep "dialogs: open=" | tail -2 > shots/13-open-3.txt 2>&1 || true; fi
+            timeout 90 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true
+            sleep 3
+            timeout 90 adb exec-out screencap -p > /tmp/now.png || true
             timeout 90 adb exec-out screencap -p > shots/14-dialog.png || true
             timeout 90 adb logcat -d | grep -i "dialogs: open=\|panel surface\|text chip\|panel shown\|panel hidden\|panel handle" | tail -25 > shots/14-dialog-log.txt 2>&1 || true
-            # Create is the window's default button: Enter presses it wherever the window is drawn.
             D=$(md5sum /tmp/now.png | cut -d' ' -f1)
             timeout 90 adb shell input keyevent 66 || true
-            i=0; while [ $i -lt 15 ]; do timeout 90 adb exec-out screencap -p > /tmp/after.png; A=$(md5sum /tmp/after.png | cut -d' ' -f1); if [ "$A" != "$D" ]; then break; fi; i=$((i+1)); sleep 2; done; echo "after Enter $((i*2))s" >> shots/13-waits.txt
+            i=0; while [ $i -lt 12 ]; do timeout 90 adb exec-out screencap -p > /tmp/after.png; A=$(md5sum /tmp/after.png | cut -d' ' -f1); if [ "$A" != "$D" ]; then break; fi; i=$((i+1)); sleep 2; done; echo "after Enter $((i*2))s" >> shots/13-waits.txt
             sleep 3
             timeout 90 adb exec-out screencap -p > shots/15-canvas.png || true
             timeout 90 adb logcat -d | grep -i "dialogs: open=\|panel surface\|panel shown\|document(s) open" | tail -25 > shots/15-canvas-log.txt 2>&1 || true
-            timeout 90 adb logcat -d | grep "document(s) open" | tail -2 >> shots/15-canvas-log.txt 2>&1 || true
             timeout 90 adb shell ls -la "/sdcard/Android/data/com.misbah.design/files/Misbah Projects" > shots/15-projects.txt 2>&1 || true
-            timeout 90 adb shell run-as com.misbah.design ls -la files > shots/15-files.txt 2>&1 || true
 
             # ---- About, from the Help menu at the top right of the menu bar
             timeout 90 adb exec-out screencap -p > /tmp/beforehelp.png || true
