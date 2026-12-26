@@ -202,11 +202,13 @@ jobs:
             timeout 90 adb shell input tap 127 30 || true
             sleep 3
             timeout 90 adb exec-out screencap -p > shots/13a-menu.png || true
-            timeout 90 adb shell input keyevent 66 || true
-            sleep 4
+            # «جديد...» is the menu's first item, at 150,134 in the frame the last run photographed.
+            # Enter does not activate a menu item here, so the item itself is tapped.
+            timeout 90 adb shell input tap 150 134 || true
+            sleep 5
             timeout 90 adb logcat -d | grep "dialogs: open=" | tail -2 > shots/13-open-1.txt 2>&1 || true
             # Attempt 2: the same menu, then the first item by coordinate.
-            if ! grep -q "open=true" shots/13-open-1.txt; then timeout 90 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true; sleep 3; timeout 90 adb shell input tap 127 30 || true; sleep 2; timeout 90 adb shell input tap 127 70 || true; sleep 4; timeout 90 adb logcat -d | grep "dialogs: open=" | tail -2 > shots/13-open-2.txt 2>&1 || true; fi
+            if ! grep -q "open=true" shots/13-open-1.txt; then timeout 90 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true; sleep 3; timeout 90 adb shell input tap 127 30 || true; sleep 2; timeout 90 adb shell input tap 150 134 || true; sleep 4; timeout 90 adb logcat -d | grep "dialogs: open=" | tail -2 > shots/13-open-2.txt 2>&1 || true; fi
             # Attempt 3: the toolbar button the old walk used.
             if ! grep -q "open=true" shots/13-open-1.txt && ! grep -q "open=true" shots/13-open-2.txt; then timeout 90 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true; sleep 3; timeout 90 adb shell input tap 241 191 || true; sleep 4; timeout 90 adb logcat -d | grep "dialogs: open=" | tail -2 > shots/13-open-3.txt 2>&1 || true; fi
             timeout 90 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true
