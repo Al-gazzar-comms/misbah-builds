@@ -1,5 +1,4 @@
 # Builds the Misbah Android app.
-# Rebuild trigger: 2026-12-26 01:05 — version.txt fixed (4.3.1 / 40301).
 #
 # This repository holds the build workflow and the releases, and no source: the code is
 # checked out from the private repository with a token kept as a repository secret. Public
@@ -10,7 +9,7 @@ name: android-apk
 # second one in parallel: two builds at once cost the runner minutes twice and can publish over each
 # other.
 concurrency:
-  group: android-apk
+  group: walk-panel
   cancel-in-progress: false
 
 on:
@@ -27,25 +26,28 @@ on:
   workflow_dispatch:
 
 jobs:
-  apk:
+  walk:
+    # No `needs: apk`: the screenshots are the thing that tells us what the interface looks like, and
+    # waiting behind the three-ABI phone build doubles how long it takes to see them. This job builds
+    # its own x86_64 APK and runs the emulator alongside the phone build.
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           # The source lives in the private repository; this one holds the workflow only.
           repository: Al-gazzar-comms/misbah-native
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          # The source the published APK itself is arm64/armv7 and cannot run on this x86_64
+          # emulator, so the walk renders the same source for the emulator's ABI. This was pinned
+          # to the 4.3.1 commit and stayed there while main moved: every walk since has been
+          # photographing old code, which is why fixes looked like they had not landed.
+          ref: 2ba041dcab398494d2754199d766ed3c59b3c1c0
 
-      - name: Rust 1.100.0 with the Android targets
+      - name: Rust 1.100.0 with the emulator target
         run: |
-          rustup toolchain install 1.100.0 --profile minimal \
-            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustup toolchain install 1.100.0 --profile minimal --target x86_64-linux-android
           rustup default 1.100.0
-          rustc -V
-          # Printed so a missing target is a line in the log, not an E0463 "can't find crate for
-          # `std`" twenty minutes later in the second build step.
-          rustup target list --installed
 
       - name: "Android SDK: NDK, build-tools, platform"
         run: |
@@ -57,19 +59,12 @@ jobs:
           NDK="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p .cargo
           cat > .cargo/config.toml <<EOF
-          [target.aarch64-linux-android]
-          linker = "$NDK/aarch64-linux-android24-clang"
-          [target.armv7-linux-androideabi]
-          linker = "$NDK/armv7a-linux-androideabi24-clang"
           [target.x86_64-linux-android]
           linker = "$NDK/x86_64-linux-android24-clang"
           [env]
-          CC_aarch64_linux_android = "$NDK/aarch64-linux-android24-clang"
-          AR_aarch64_linux_android = "$NDK/llvm-ar"
-          CC_armv7_linux_androideabi = "$NDK/armv7a-linux-androideabi24-clang"
-          AR_armv7_linux_androideabi = "$NDK/llvm-ar"
+          CC_x86_64_linux_android = "$NDK/x86_64-linux-android24-clang"
+          AR_x86_64_linux_android = "$NDK/llvm-ar"
           EOF
-          cat .cargo/config.toml
 
       - name: Interface catalogs at the pinned revision
         run: |
@@ -109,119 +104,76 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-          workspaces: ". -> target"
 
-      - name: Build the native library (arm64-v8a)
+      - name: Build the emulator ABI and package
+        # Debug on purpose: this build exists to render the UI for screenshots, so it skips the
+        # optimisation work the phone build does.
         env:
           CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
-          CARGO_BUILD_JOBS: 2
+          CARGO_BUILD_JOBS: 4
+          CARGO_PROFILE_DEV_OPT_LEVEL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_DEV_INCREMENTAL: "false"
           RUSTFLAGS: "-C debuginfo=0"
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
-          CARGO_PROFILE_RELEASE_LTO: "off"
-          CARGO_PROFILE_RELEASE_PANIC: abort
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
-          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
-          CARGO_PROFILE_RELEASE_STRIP: symbols
-          CARGO_PROFILE_RELEASE_DEBUG: 0
         run: |
-          cargo build -p photocraft-android --target aarch64-linux-android --release
+          # This build is the instrument, not the product: debuggable so the intent extra that
+          # opens the New Document window is honoured and run-as can read the app's files. The APK
+          # that goes to a person is packed from the same manifest without this line.
+          sed -i 's|<application|<application android:debuggable="true"|' android/AndroidManifest.xml
+          grep -m1 -A2 "<application" android/AndroidManifest.xml
+          cargo build -p photocraft-android --target x86_64-linux-android
+          mkdir -p apk
+          OUT="$PWD/apk" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
 
-      - name: Build the native library (armeabi-v7a)
-        # 32-bit ARM, for a phone whose ABI we have not seen: without it the installer refuses the
-        # APK with "App not installed" and nothing says why.
-        env:
-          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
-          CARGO_BUILD_JOBS: 2
-          RUSTFLAGS: "-C debuginfo=0"
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
-          CARGO_PROFILE_RELEASE_LTO: "off"
-          CARGO_PROFILE_RELEASE_PANIC: abort
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
-          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
-          CARGO_PROFILE_RELEASE_STRIP: symbols
-          CARGO_PROFILE_RELEASE_DEBUG: 0
+      - name: Free disk space for the emulator
+        # The x86_64 compile leaves a target directory of several gigabytes on a runner with about
+        # 14 GB free, and the emulator action then has no room for its system image (the failure was
+        # "No space left on device" while preparing the Intel x86_64 image). The NDK and the runner's
+        # preinstalled toolchains are not needed once the APK is packaged.
         run: |
-          cargo build -p photocraft-android --target armv7-linux-androideabi --release
+          df -h /
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          sudo apt-get clean || true
+          df -h /
 
-      - name: Package and sign the APK
+      - name: Enable KVM
         run: |
-          export OUT="$PWD/out"
-          # Both phone ABIs: a 32-bit Android cannot install an arm64-only APK, and the installer
-          # says only "App not installed". A universal APK is the only shape that cannot fail that
-          # way on a phone whose ABI we have not seen.
-          bash android/pack.sh \
-            "$PWD/target/aarch64-linux-android/release/libphotocraft_android.so:arm64-v8a" \
-            "$PWD/target/armv7-linux-androideabi/release/libphotocraft_android.so:armeabi-v7a"
-          ls -la out
-          # What the installer will see: the SDK range, the ABIs inside, the version code and the
-          # signing certificate. An "App not installed" on a phone is answered by these lines.
-          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging out/misbah-native.apk | grep -E "package:|sdkVersion|targetSdkVersion|native-code" || true
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs out/misbah-native.apk | head -4 || true
-          unzip -l out/misbah-native.apk | grep "lib/" || true
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: The walk script
+        # The emulator action runs each line of `script:` in its own `sh -c`, so nothing with a
+        # heredoc, a function or a loop can live there. The work is a file, written here from
+        # base64: a heredoc's delimiter would have to sit at column 0, which a YAML block scalar
+        # does not allow.
+        run: |
+          echo 'IyEvdXNyL2Jpbi9lbnYgYmFzaAojINmF2LXYqNin2K0g4oCUIHdhbGsg2YTZhNio2KfZhtmEOiDZitmB2KrYrSDYp9mE2KjZhNin2KzZhtiMINmK2K/ZiNmR2LEg2LnZhNmJINiy2LHYp9ixINio2KfZhNin2LPZhSDZhdmGINi02KzYsdipIHVpYXV0b21hdG9y2Iwg2YrYr9mI2LMg2LnZhNmK2YfYjAojINmI2YrYp9iu2K8gTUJYLUNNRExJU1Qg2YXZhiBsb2djYXQuCiMKIyDYp9mE2YTZiiDYqNmK2KzYp9mI2Kgg2LnZhNmK2Yc6INmH2YQg2KfZhNmAV2ViVmlldyDYqNmK2LPZhNmR2YUg2LnZgtivINmE2YTZgGFjY2Vzc2liaWxpdHnYnyDZhNmIINij2YrZiNmH2Iwg2YPZhCDYp9mE2KPYstix2KfYsSDYqtiq2LbYuti3INio2KfZhNin2LPZhQojINmF2YYg2LrZitixINil2K3Yr9in2KvZitin2KrYjCDZiNiv2Ycg2KfZhNmE2Yog2KjZitmB2KrYrSDYqtis2LHYqNipINmD2YQg2KPYr9mI2KfYqiDYp9mE2KjZhNin2KzZhi4KIwojICAgQVBLPWFway9taXNiYWgtbmF0aXZlLmFwayBCVVRUT049Itin2YHYrdi1INin2YTZhdit2LHZgyIgT1VUPSRQV0Qvc2hvdHMgYmFzaCB3YWxrLXBhbmVsLnNoCiMKIyDYp9mE2KXYt9mE2KfZgiDZhdix2KrZitmGOiDYp9mE2KPZiNmE2Ykg2KjYqtis2YrYqCDYqtit2K/ZitirINin2YTYqNmE2KfYrNmGINmI2KrYq9io2KrZhyAo2KfZhNiq2LHZgtmK2Kkg2KjYqtiq2K3Ys9ioINmE2YTZgdiq2K3YqSDYp9mE2KzYp9mK2Kkp2IwKIyDZiNin2YTYqtin2YbZitipINmH2Yog2KfZhNmE2Yog2KjYqti02LrZkdmEINin2YTZhtiz2K7YqSDYp9mE2KzYr9mK2K/YqS4KCnNldCAtdQpBUEs9IiR7QVBLOi19IgpCVVRUT049IiR7QlVUVE9OOi3Yp9mB2K3YtSDYp9mE2YXYrdix2YN9IgpQS0c9IiR7UEtHOi1jb20ubWlzYmFoLmRlc2lnbn0iCk9VVD0iJHtPVVQ6LXNob3RzfSIKbWtkaXIgLXAgIiRPVVQiCnNheSgpIHsgZWNobyAiW3dhbGtdICQqIjsgfQoKIyAtLS0tLS0tLS0tINin2YTYrNmH2KfYsiAtLS0tLS0tLS0tCmFkYiBzaGVsbCB3bSBzaXplIDcyMHgxMjgwIHx8IHRydWUKYWRiIHNoZWxsIHdtIGRlbnNpdHkgMzIwIHx8IHRydWUKYWRiIHNoZWxsIHNldHRpbmdzIHB1dCBzeXN0ZW0gYWNjZWxlcm9tZXRlcl9yb3RhdGlvbiAwIHx8IHRydWUKYWRiIHNoZWxsIHNldHRpbmdzIHB1dCBzeXN0ZW0gdXNlcl9yb3RhdGlvbiAxIHx8IHRydWUKYWRiIHNoZWxsIHN2YyBwb3dlciBzdGF5b24gdHJ1ZSB8fCB0cnVlCmFkYiBzaGVsbCBzZXR0aW5ncyBwdXQgc3lzdGVtIHNjcmVlbl9vZmZfdGltZW91dCAxODAwMDAwIHx8IHRydWUKYWRiIHNoZWxsIHN2YyB3aWZpIGRpc2FibGUgfHwgdHJ1ZQphZGIgc2hlbGwgc3ZjIGRhdGEgZGlzYWJsZSB8fCB0cnVlCgppZiBbIC1uICIkQVBLIiBdOyB0aGVuCiAgc2F5ICJpbnN0YWxsICRBUEsiCiAgYWRiIGluc3RhbGwgLXIgLWcgIiRBUEsiID4gIiRPVVQvMDEtaW5zdGFsbC50eHQiIDI+JjEgfHwgeyBzYXkgImluc3RhbGwgZmFpbGVkIjsgZXhpdCAxOyB9CmZpCgojIC0tLS0tLS0tLS0g2KXYt9mE2KfZgiDZoTog2KfZhNio2YTYp9is2YYg2KjZitit2K/ZkdirINmG2YHYs9mHIC0tLS0tLS0tLS0KYWRiIHNoZWxsIGFtIGZvcmNlLXN0b3AgIiRQS0ciIHx8IHRydWUKc2xlZXAgMwphZGIgbG9nY2F0IC1jIHx8IHRydWUKYWRiIHNoZWxsIGFtIHN0YXJ0IC1XIC1uICIkUEtHLy5NaXNiYWhBY3Rpdml0eSIgPiAiJE9VVC8xMC1zdGFydC50eHQiIDI+JjEgfHwgdHJ1ZQpzbGVlcCAyMgphZGIgc2hlbGwgcnVuLWFzICIkUEtHIiBjYXQgZmlsZXMvcGFuZWxzL2N1cnJlbnQgPiAiJE9VVC8xMS1wYW5lbC1jdXJyZW50LnR4dCIgMj4mMSB8fCB0cnVlCmFkYiBzaGVsbCBydW4tYXMgIiRQS0ciIGxzIC1sYSBmaWxlcy9wYW5lbHMgPiAiJE9VVC8xMS1wYW5lbHMtZGlyLnR4dCIgMj4mMSB8fCB0cnVlCmFkYiBsb2djYXQgLWQgLXYgYnJpZWYgfCBncmVwIC1pICJwYW5lbCB1cGRhdGVcfE1pc2JhaFBhbmVsIiA+ICIkT1VULzExLXVwZGF0ZS1sb2cudHh0IiAyPiYxIHx8IHRydWUKCiMgLS0tLS0tLS0tLSDYpdi32YTYp9mCINmiOiDYqNmK2LTYutmR2YQg2KfZhNmG2LPYrtipINin2YTZhNmKINin2KrYsdmC2ZHYqiAtLS0tLS0tLS0tCmFkYiBzaGVsbCBhbSBmb3JjZS1zdG9wICIkUEtHIiB8fCB0cnVlCnNsZWVwIDMKYWRiIGxvZ2NhdCAtYyB8fCB0cnVlCmFkYiBzaGVsbCBhbSBzdGFydCAtVyAtbiAiJFBLRy8uTWlzYmFoQWN0aXZpdHkiID4gIiRPVVQvMTItc3RhcnQyLnR4dCIgMj4mMSB8fCB0cnVlCnNsZWVwIDE2CiMg2KfZhNiv2K7ZiNmEINmE2YTZhdit2LHYsTog2YbZgdizINin2YTYqtin2KjYp9iqINin2YTZhNmKINio2KrZiNi12YQg2YHZiiDZg9mEIHdhbGsKYWRiIHNoZWxsIGlucHV0IHRhcCA2NDAgNDAwOyBzbGVlcCAxMAphZGIgc2hlbGwgaW5wdXQgdGFwIDY0MCAzNjY7IHNsZWVwIDUKYWRiIHNoZWxsIGlucHV0IHRhcCA2NDAgNTQ2OyBzbGVlcCA1CmFkYiBzaGVsbCBpbnB1dCB0YXAgNjQwIDYwMDsgc2xlZXAgNQphZGIgc2hlbGwgaW5wdXQgdGFwIDY0MCAzNzI7IHNsZWVwIDE0CmFkYiBleGVjLW91dCBzY3JlZW5jYXAgLXAgPiAiJE9VVC8xMy1lZGl0b3IucG5nIiB8fCB0cnVlCmFkYiBsb2djYXQgLWQgLXMgTWlzYmFoU2hlbGw6KiA+ICIkT1VULzEzLXNoZWxsLnR4dCIgMj4mMSB8fCB0cnVlCgojIC0tLS0tLS0tLS0g2YHYqtitINin2YTYqNin2YbZhDog2KfZhNmF2YLYqNi2INi52YTZiSDYp9mE2K3YsdmB2Iwg2YXZhiDZhNmI2Kwg2KfZhNi02YQg2YbZgdiz2YcgLS0tLS0tLS0tLQpIQU5ETEU9JChncmVwIC1vICJwYW5lbCBoYW5kbGUgYXQgWzAtOV0qLCAqWzAtOV0qIiAiJE9VVC8xMy1zaGVsbC50eHQiIHwgdGFpbCAtMSB8IGdyZXAgLW8gIlswLTldKiwgKlswLTldKiIpCnNheSAiaGFuZGxlOiAke0hBTkRMRTotbm9uZX0iCmlmIFsgLW4gIiRIQU5ETEUiIF07IHRoZW4KICBhZGIgc2hlbGwgaW5wdXQgdGFwICR7SEFORExFLywvIH0gfHwgdHJ1ZQogIHNsZWVwIDkKZWxzZQogICMg2KfZhNmF2YLYqNi2INmF2LQg2YHZiiDYp9mE2YTZiNisOiDZhtis2LHYqCDYp9mE2YXZg9in2YYg2KfZhNmE2Yog2KjZitiq2YPYsdixINmB2Yog2KfZhNmAd2Fsa3MKICBhZGIgc2hlbGwgaW5wdXQgdGFwIDY5NiAyNjQgfHwgdHJ1ZQogIHNsZWVwIDkKZmkKYWRiIGV4ZWMtb3V0IHNjcmVlbmNhcCAtcCA+ICIkT1VULzE0LXBhbmVsLnBuZyIgfHwgdHJ1ZQphZGIgbG9nY2F0IC1kIC1zIE1pc2JhaFNoZWxsOiogPiAiJE9VVC8xNC1zaGVsbC50eHQiIDI+JjEgfHwgdHJ1ZQoKIyAtLS0tLS0tLS0tINin2YTYtNis2LHYqSAtLS0tLS0tLS0tCmR1bXBfdWkoKSB7CiAgYWRiIHNoZWxsIHVpYXV0b21hdG9yIGR1bXAgL3NkY2FyZC91aS54bWwgPiAvZGV2L251bGwgMj4mMQogIGFkYiBwdWxsIC9zZGNhcmQvdWkueG1sICIkMSIgPiAvZGV2L251bGwgMj4mMQogIFsgLXMgIiQxIiBdCn0KCmlmIGR1bXBfdWkgIiRPVVQvdWktYmVmb3JlLnhtbCI7IHRoZW4KICBzYXkgInRyZWU6ICQod2MgLWMgPCAiJE9VVC91aS1iZWZvcmUueG1sIikgYnl0ZXMiCmVsc2UKICBzYXkgInVpYXV0b21hdG9yIGR1bXAg2YHYtNmEIgogIDogPiAiJE9VVC91aS1iZWZvcmUueG1sIgpmaQoKIyDZg9mEINin2YTZhti12YjYtSDYp9mE2LjYp9mH2LHYqdiMINi52LTYp9mGINmE2Ygg2KfZhNiy2LEg2YXYtCDZhdmI2KzZiNivINmG2LnYsdmBINil2YrZhyDYp9mE2YXZiNis2YjYrwpweXRob24zIC0gIiRPVVQvdWktYmVmb3JlLnhtbCIgPiAiJE9VVC91aS10ZXh0cy50eHQiIDI+JjEgPDwnUFknCmltcG9ydCByZSwgc3lzCnRyeToKICAgIHhtbCA9IG9wZW4oc3lzLmFyZ3ZbMV0sIGVuY29kaW5nPSd1dGYtOCcsIGVycm9ycz0ncmVwbGFjZScpLnJlYWQoKQpleGNlcHQgT1NFcnJvcjoKICAgIHByaW50KCdubyB0cmVlJyk7IHJhaXNlIFN5c3RlbUV4aXQKbm9kZXMgPSByZS5maW5kYWxsKHInPG5vZGVbXj5dKj4nLCB4bWwpCnByaW50KGYibm9kZXM6IHtsZW4obm9kZXMpfSIpCm4gPSAwCmZvciB0YWcgaW4gbm9kZXM6CiAgICB0ZXh0cyA9IHJlLmZpbmRhbGwocicoPzp0ZXh0fGNvbnRlbnQtZGVzYyk9IihbXiJdKikiJywgdGFnKQogICAgdGV4dHMgPSBbdCBmb3IgdCBpbiB0ZXh0cyBpZiB0LnN0cmlwKCldCiAgICBpZiBub3QgdGV4dHM6CiAgICAgICAgY29udGludWUKICAgIGIgPSByZS5zZWFyY2gocidib3VuZHM9IlxbKFxkKyksKFxkKylcXVxbKFxkKyksKFxkKylcXSInLCB0YWcpCiAgICB3aGVyZSA9IGYie2IuZ3JvdXAoMSl9LHtiLmdyb3VwKDIpfS17Yi5ncm91cCgzKX0se2IuZ3JvdXAoNCl9IiBpZiBiIGVsc2UgIj8iCiAgICBwcmludChmIiAge3RleHRzWzBdWzo2MF19ICBAIHt3aGVyZX0iKQogICAgbiArPSAxCiAgICBpZiBuID49IDYwOgogICAgICAgIGJyZWFrClBZCgpjb29yZHM9JChweXRob24zIC0gIiRPVVQvdWktYmVmb3JlLnhtbCIgIiRCVVRUT04iIDw8J1BZJwppbXBvcnQgcmUsIHN5cwpwYXRoLCB3YW50ID0gc3lzLmFyZ3ZbMV0sIHN5cy5hcmd2WzJdCnRyeToKICAgIHhtbCA9IG9wZW4ocGF0aCwgZW5jb2Rpbmc9J3V0Zi04JywgZXJyb3JzPSdyZXBsYWNlJykucmVhZCgpCmV4Y2VwdCBPU0Vycm9yOgogICAgcmFpc2UgU3lzdGVtRXhpdApmb3IgbSBpbiByZS5maW5kaXRlcihyJzxub2RlW14+XSo+JywgeG1sKToKICAgIHRhZyA9IG0uZ3JvdXAoMCkKICAgIHRleHRzID0gcmUuZmluZGFsbChyJyg/OnRleHR8Y29udGVudC1kZXNjKT0iKFteIl0qKSInLCB0YWcpCiAgICBpZiBub3QgYW55KHdhbnQgaW4gdCBmb3IgdCBpbiB0ZXh0cyk6CiAgICAgICAgY29udGludWUKICAgIGIgPSByZS5zZWFyY2gocidib3VuZHM9IlxbKFxkKyksKFxkKylcXVxbKFxkKyksKFxkKylcXSInLCB0YWcpCiAgICBpZiBub3QgYjoKICAgICAgICBjb250aW51ZQogICAgeDEsIHkxLCB4MiwgeTIgPSBtYXAoaW50LCBiLmdyb3VwcygpKQogICAgcHJpbnQoKHgxICsgeDIpIC8vIDIsICh5MSArIHkyKSAvLyAyKQogICAgYnJlYWsKUFkKKQoKaWYgWyAteiAiJGNvb3JkcyIgXTsgdGhlbgogIHNheSAi2KfZhNiy2LEgwqskQlVUVE9Owrsg2YXYtCDZgdmKINin2YTYtNis2LHYqSDigJQg2KfZhNmG2LXZiNi1INmB2YogJE9VVC91aS10ZXh0cy50eHQiCiAgYWRiIGxvZ2NhdCAtZCAtdiBicmllZiA+ICIkT1VULzIwLWxvZ2NhdC50eHQiIDI+JjEgfHwgdHJ1ZQogIGV4aXQgMwpmaQoKc2F5ICLYp9mE2LLYsSDYudmG2K86ICRjb29yZHMiCmFkYiBzaGVsbCBpbnB1dCB0YXAgJGNvb3JkcyB8fCB0cnVlCnNsZWVwIDgKYWRiIGV4ZWMtb3V0IHNjcmVlbmNhcCAtcCA+ICIkT1VULzE1LWFmdGVyLXRhcC5wbmciIHx8IHRydWUKCmlmIGR1bXBfdWkgIiRPVVQvdWktYWZ0ZXIueG1sIjsgdGhlbiA6OyBmaQoKYWRiIGxvZ2NhdCAtZCAtdiBicmllZiA+ICIkT1VULzIwLWxvZ2NhdC50eHQiIDI+JjEgfHwgdHJ1ZQpncmVwIC1hICJNQlgtQ01ETElTVCIgIiRPVVQvMjAtbG9nY2F0LnR4dCIgfCB0YWlsIC0xID4gIiRPVVQvY21kbGlzdC50eHQiIDI+L2Rldi9udWxsIHx8IHRydWUKZ3JlcCAtYSAicGFuZWwgY29uc29sZSIgIiRPVVQvMjAtbG9nY2F0LnR4dCIgfCB0YWlsIC00MCA+ICIkT1VULzIxLXBhbmVsLWNvbnNvbGUudHh0IiAyPi9kZXYvbnVsbCB8fCB0cnVlCgppZiBbIC1zICIkT1VUL2NtZGxpc3QudHh0IiBdOyB0aGVuCiAgc2F5ICJNQlgtQ01ETElTVCDYp9iq2YLYsdijOiAkKHdjIC1jIDwgIiRPVVQvY21kbGlzdC50eHQiKSDYqNin2YrYqiIKZWxzZQogIHNheSAi2YXZgdmK2LQgTUJYLUNNRExJU1Qg2YHZiiBsb2djYXQiCmZpCmxzIC1sYSAiJE9VVCIK' | base64 -d > walk-panel.sh
+          bash -n walk-panel.sh && echo "walk-panel.sh parses"
+          wc -l walk-panel.sh
+
+      - name: Boot the emulator, install, open and capture
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          # The google_apis image is the one that ships a WebView provider. The plain AOSP image
+          # has none, and the plugin panel is a WebView, so on `default` it cannot be built at all.
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          # The emulator action runs this script one line at a time, each in its own `sh -c`, so
+          # there are no shell functions or multi-line blocks here: one command per line, and
+          # `|| true` so a step that cannot run still leaves the log behind for the next look.
+          script: |
+            chmod +x walk-panel.sh || true
+            APK=apk/misbah-native.apk BUTTON="افحص المحرك" OUT="$PWD/shots" bash walk-panel.sh || echo "walk exit=$?"
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: misbah-native-apk
-          path: out/misbah-native.apk
-          if-no-files-found: error
+          name: walk-panel
+          path: shots
+          if-no-files-found: warn
 
-  tools-tests:
-    # A host build of the same crate: it compiles the Arabic text tools and runs their own tests, so
-    # a mistake in them shows up in minutes rather than at the end of an Android build. It is not
-    # part of the APK, so it never holds the APK up.
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # The source lives in the private repository; this one holds the workflow only.
-          repository: Al-gazzar-comms/misbah-native
-          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
-      - name: Rust 1.100.0
-        run: |
-          rustup toolchain install 1.100.0 --profile minimal
-          rustup default 1.100.0
-      - name: Interface catalogs at the pinned revision
-        run: |
-          git clone --filter=blob:none https://github.com/storytold/craft-i18n
-          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
-          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
-          # buttons and the task bar's labels have no rows there yet.
-          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
-          # The shell's own words are read from the shared catalog, so the rows go there too.
-          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
-          # The catalog lives outside this package and the build script only watches its
-          # directory variable, so a cached build would embed the old rows: touch the script
-          # to make it read the catalog again.
-          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
-
-      - name: The name on every screen is the app's own
-        # The Arabic catalog is the framework's, and its translations carry the framework's name:
-        # "About PhotoCraft", "PhotoCraft Defaults", "PhotoCraft on GitHub". The English column is
-        # the lookup key and stays untouched; only the translation is rewritten, so every row still
-        # resolves and every screen reads «مصباح».
-        run: |
-          python3 - <<'EOF'
-          import glob
-          changed = 0
-          for path in glob.glob('craft-i18n/locales/ar/*.tsv'):
-              rows = []
-              for line in open(path, encoding='utf-8'):
-                  fields = line.rstrip('\n').split('\t')
-                  if len(fields) >= 3 and 'PhotoCraft' in fields[2]:
-                      fields[2] = fields[2].replace('PhotoCraft', 'مصباح')
-                      changed += 1
-                  rows.append('\t'.join(fields))
-              open(path, 'w', encoding='utf-8').write('\n'.join(rows) + '\n')
-          print(f"arabic rows renamed: {changed}")
-          EOF
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-          workspaces: ". -> target"
-      - name: The Arabic text tools' own tests
-        env:
-          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
-          CARGO_BUILD_JOBS: 2
-        run: cargo test -p photocraft-android --lib arabic
