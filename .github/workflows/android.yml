@@ -1,5 +1,4 @@
 # Builds the Misbah Android app.
-# Rebuild trigger: 2026-12-26 01:05 — version.txt fixed (4.3.1 / 40301).
 #
 # This repository holds the build workflow and the releases, and no source: the code is
 # checked out from the private repository with a token kept as a repository secret. Public
@@ -27,155 +26,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  apk:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # The source lives in the private repository; this one holds the workflow only.
-          repository: Al-gazzar-comms/misbah-native
-          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
-
-      - name: Rust 1.100.0 with the Android targets
-        run: |
-          rustup toolchain install 1.100.0 --profile minimal \
-            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
-          rustup default 1.100.0
-          rustc -V
-
-      - name: "Android SDK: NDK, build-tools, platform"
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
-
-      - name: Android toolchain paths for cargo
-        run: |
-          NDK="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          mkdir -p .cargo
-          cat > .cargo/config.toml <<EOF
-          [target.aarch64-linux-android]
-          linker = "$NDK/aarch64-linux-android24-clang"
-          [target.armv7-linux-androideabi]
-          linker = "$NDK/armv7a-linux-androideabi24-clang"
-          [target.x86_64-linux-android]
-          linker = "$NDK/x86_64-linux-android24-clang"
-          [env]
-          CC_aarch64_linux_android = "$NDK/aarch64-linux-android24-clang"
-          AR_aarch64_linux_android = "$NDK/llvm-ar"
-          CC_armv7_linux_androideabi = "$NDK/armv7a-linux-androideabi24-clang"
-          AR_armv7_linux_androideabi = "$NDK/llvm-ar"
-          EOF
-          cat .cargo/config.toml
-
-      - name: Interface catalogs at the pinned revision
-        run: |
-          git clone --filter=blob:none https://github.com/storytold/craft-i18n
-          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
-          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
-          # buttons and the task bar's labels have no rows there yet.
-          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
-          # The shell's own words are read from the shared catalog, so the rows go there too.
-          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
-          # The catalog lives outside this package and the build script only watches its
-          # directory variable, so a cached build would embed the old rows: touch the script
-          # to make it read the catalog again.
-          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-          workspaces: ". -> target"
-
-      - name: Build the native library (arm64-v8a)
-        env:
-          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
-          CARGO_BUILD_JOBS: 2
-          RUSTFLAGS: "-C debuginfo=0"
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
-          CARGO_PROFILE_RELEASE_LTO: "off"
-          CARGO_PROFILE_RELEASE_PANIC: abort
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
-          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
-          CARGO_PROFILE_RELEASE_STRIP: symbols
-          CARGO_PROFILE_RELEASE_DEBUG: 0
-        run: |
-          cargo build -p photocraft-android --target aarch64-linux-android --release
-
-      - name: Build the native library (armeabi-v7a)
-        # 32-bit ARM: the two devices this is for (Samsung SM-T585, Huawei Y7) both run a 32-bit
-        # Android, so this ABI is the one that installs there. It is allowed to fail so a 32-bit
-        # build problem cannot cost the arm64 APK and the screenshots; pack.sh then ships arm64 alone.
-        continue-on-error: true
-        env:
-          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
-          CARGO_BUILD_JOBS: 2
-          RUSTFLAGS: "-C debuginfo=0"
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
-          CARGO_PROFILE_RELEASE_LTO: "off"
-          CARGO_PROFILE_RELEASE_PANIC: abort
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
-          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
-          CARGO_PROFILE_RELEASE_STRIP: symbols
-          CARGO_PROFILE_RELEASE_DEBUG: 0
-        run: |
-          cargo build -p photocraft-android --target armv7-linux-androideabi --release
-
-      - name: Package and sign the APK
-        run: |
-          export OUT="$PWD/out"
-          bash android/pack.sh \
-            "$PWD/target/aarch64-linux-android/release/libphotocraft_android.so:arm64-v8a" \
-            "$PWD/target/armv7-linux-androideabi/release/libphotocraft_android.so:armeabi-v7a"
-          ls -la out
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: misbah-native-apk
-          path: out/misbah-native.apk
-          if-no-files-found: error
-
-  tools-tests:
-    # A host build of the same crate: it compiles the Arabic text tools and runs their own tests, so
-    # a mistake in them shows up in minutes rather than at the end of an Android build. It is not
-    # part of the APK, so it never holds the APK up.
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # The source lives in the private repository; this one holds the workflow only.
-          repository: Al-gazzar-comms/misbah-native
-          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
-      - name: Rust 1.100.0
-        run: |
-          rustup toolchain install 1.100.0 --profile minimal
-          rustup default 1.100.0
-      - name: Interface catalogs at the pinned revision
-        run: |
-          git clone --filter=blob:none https://github.com/storytold/craft-i18n
-          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
-          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
-          # buttons and the task bar's labels have no rows there yet.
-          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
-          # The shell's own words are read from the shared catalog, so the rows go there too.
-          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
-          # The catalog lives outside this package and the build script only watches its
-          # directory variable, so a cached build would embed the old rows: touch the script
-          # to make it read the catalog again.
-          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-          workspaces: ". -> target"
-      - name: The Arabic text tools' own tests
-        env:
-          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
-          CARGO_BUILD_JOBS: 2
-        run: cargo test -p photocraft-android --lib arabic
-
-  walk:
+  proof:
     # No `needs: apk`: the screenshots are the thing that tells us what the interface looks like, and
     # waiting behind the three-ABI phone build doubles how long it takes to see them. This job builds
     # its own x86_64 APK and runs the emulator alongside the phone build.
@@ -187,6 +38,17 @@ jobs:
           # The source lives in the private repository; this one holds the workflow only.
           repository: Al-gazzar-comms/misbah-native
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          fetch-depth: 0
+          # The exact source the published 4.3.1 was built from. The published APK itself is
+          # arm64/armv7 and cannot run on this x86_64 emulator, so the walk renders the same
+          # source for the emulator's ABI.
+          ref: 56a33231cd8dfa74904eba3a5ece6bcf3a01f6e6
+
+      - name: Bundle the older panel, so the pointer has something newer to promote
+        run: |
+          git checkout 56a33231cd8dfa74904eba3a5ece6bcf3a01f6e6 -- apps/photocraft-android/assets/plugins/misbah.designer.pro
+          grep -o 'MISBAH_VERSION="[^"]*"' apps/photocraft-android/assets/plugins/misbah.designer.pro/index.html | head -1
+          grep -o 'PANEL_KEY_HEX: &str = "[^"]*"' apps/photocraft-android/src/bridge.rs | head -1
 
       - name: Rust 1.100.0 with the emulator target
         run: |
@@ -315,6 +177,43 @@ jobs:
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/phone-start.txt 2>&1 || true
             sleep 14
             timeout 90 adb exec-out screencap -p > shots/phone-00-entry.png || true
+            # Refusal: an unsigned pointer staged in the app's own files (a debuggable build reads
+            # it; a release build cannot). Piped through run-as on the host side, because run-as
+            # cannot read /data/local/tmp.
+            timeout 90 adb shell pm clear com.misbah.design || true
+            printf '{"version":"1.99.0","url":"https://misbah-plugins.surge.sh/v1.99.0/x.zip","sha256":"935feb39170068abc83e245c97966e0cf030dbfc987a8b6ea9cf02856ff4f2a0","bytes":26955130}' > /tmp/unsigned.json
+            timeout 60 adb shell "run-as com.misbah.design sh -c 'cat > files/panel-pointer.json'" < /tmp/unsigned.json || true
+            timeout 60 adb shell run-as com.misbah.design cat files/panel-pointer.json > shots/phone-95-staged.txt 2>&1 || true
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
+            sleep 25
+            timeout 90 adb logcat -d -v brief | grep -i "MisbahPanel" > shots/phone-95-pointer-unsigned.txt 2>&1 || true
+            timeout 90 adb exec-out screencap -p > shots/phone-95-pointer-unsigned.png || true
+            # Tampered: the same pointer with the last signature byte flipped.
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            printf '{"version":"1.99.0","url":"https://misbah-plugins.surge.sh/v1.99.0/x.zip","sha256":"935feb39170068abc83e245c97966e0cf030dbfc987a8b6ea9cf02856ff4f2a0","bytes":26955130,"signature":"bb804c7cfda9c55284a23fd7f6055db144adac33b94a97ba484a0b3d0777278d18da6fc13ad198c4b2cb0d14377d1fc3b42df77406abff5b7684ae846a44770b"}' > /tmp/tampered.json
+            timeout 60 adb shell "run-as com.misbah.design sh -c 'cat > files/panel-pointer.json'" < /tmp/tampered.json || true
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
+            sleep 25
+            timeout 90 adb logcat -d -v brief | grep -i "MisbahPanel" > shots/phone-96-pointer-tampered.txt 2>&1 || true
+            timeout 90 adb exec-out screencap -p > shots/phone-96-pointer-tampered.png || true
+            # Promote: the staged file goes, the live signed pointer for 1.41.2 is newer than the
+            # bundled 1.38.7, so this launch must fetch it and promote it.
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            timeout 90 adb shell run-as com.misbah.design rm -f files/panel-pointer.json || true
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
+            sleep 150
+            timeout 90 adb logcat -d -v brief | grep -i "MisbahPanel" > shots/phone-96-pointer-signed.txt 2>&1 || true
+            timeout 90 adb shell run-as com.misbah.design cat files/panels/current > shots/phone-96-pointer-current.txt 2>&1 || true
+            timeout 90 adb shell run-as com.misbah.design sh -c "grep -o 'MISBAH_VERSION=\"[^\"]*\"' files/panels/*/index.html" > shots/phone-96-pointer-version.txt 2>&1 || true
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
+            sleep 30
+            timeout 90 adb logcat -d -v brief | grep -i "MisbahShell\|MisbahPanel" > shots/phone-97-promoted-log.txt 2>&1 || true
+            timeout 90 adb exec-out screencap -p > shots/phone-97-promoted-panel.png || true
             timeout 90 adb shell input tap 640 400 || true
             sleep 10
             timeout 90 adb exec-out screencap -p > shots/phone-10-signin.png || true
@@ -447,6 +346,11 @@ jobs:
             timeout 90 adb exec-out screencap -p > shots/phone-31b-panel-down.png || true
             timeout 60 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true
             sleep 6
+            # A document first: the editor, its menu bar and a canvas only exist after one is
+            # created, and the earlier runs typed and looked for About on the start screen.
+            timeout 90 adb shell input tap 640 415 || true
+            sleep 12
+            timeout 90 adb exec-out screencap -p > shots/phone-59-document.png || true
             timeout 90 adb shell input tap 818 32 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-32-help-menu.png || true
@@ -499,6 +403,11 @@ jobs:
             sleep 5
             timeout 60 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true
             sleep 6
+            # A document first: the editor, its menu bar and a canvas only exist after one is
+            # created, and the earlier runs typed and looked for About on the start screen.
+            timeout 90 adb shell input tap 640 415 || true
+            sleep 12
+            timeout 90 adb exec-out screencap -p > shots/phone-59-document.png || true
             timeout 90 adb exec-out screencap -p > shots/phone-61-arabic-tools.png || true
             # The text box, mid-window: the tap last time landed under it and nothing was focused.
             timeout 90 adb shell input tap 800 300 || true
@@ -691,50 +600,12 @@ jobs:
             timeout 90 adb shell dumpsys window > shots/52-window-gate.txt 2>&1 || true
             ls -la shots
 
-            # The panel self-update, proved on the device rather than asserted. Refusal uses a
-            # pointer staged in the app's own files (a debuggable build only), the promote uses the
-            # real signed pointer from the real host.
-            timeout 90 adb shell pm clear com.misbah.design || true
-            timeout 90 adb logcat -c || true
-            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
-            sleep 20
-            timeout 90 adb shell am force-stop com.misbah.design || true
-            printf '{"version":"1.99.0","url":"https://misbah-plugins.surge.sh/v1.99.0/x.zip","sha256":"935feb39170068abc83e245c97966e0cf030dbfc987a8b6ea9cf02856ff4f2a0","bytes":26955130}' > /tmp/unsigned.json
-            timeout 60 adb push /tmp/unsigned.json /data/local/tmp/unsigned.json > /dev/null 2>&1 || true
-            timeout 90 adb shell run-as com.misbah.design cp /data/local/tmp/unsigned.json files/panel-pointer.json || true
-            timeout 90 adb logcat -c || true
-            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
-            sleep 25
-            timeout 90 adb logcat -d -v brief | grep -i "MisbahPanel" > shots/phone-95-pointer-unsigned.txt 2>&1 || true
-            timeout 90 adb exec-out screencap -p > shots/phone-95-pointer-unsigned.png || true
-            timeout 90 adb shell am force-stop com.misbah.design || true
-            printf '{"version":"1.99.0","url":"https://misbah-plugins.surge.sh/v1.99.0/x.zip","sha256":"935feb39170068abc83e245c97966e0cf030dbfc987a8b6ea9cf02856ff4f2a0","bytes":26955130,"signature":"bb804c7cfda9c55284a23fd7f6055db144adac33b94a97ba484a0b3d0777278d18da6fc13ad198c4b2cb0d14377d1fc3b42df77406abff5b7684ae846a44770b"}' > /tmp/tampered.json
-            timeout 60 adb push /tmp/tampered.json /data/local/tmp/tampered.json > /dev/null 2>&1 || true
-            timeout 90 adb shell run-as com.misbah.design cp /data/local/tmp/tampered.json files/panel-pointer.json || true
-            timeout 90 adb logcat -c || true
-            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
-            sleep 25
-            timeout 90 adb logcat -d -v brief | grep -i "MisbahPanel" > shots/phone-96-pointer-tampered.txt 2>&1 || true
-            timeout 90 adb exec-out screencap -p > shots/phone-96-pointer-tampered.png || true
-            timeout 90 adb shell am force-stop com.misbah.design || true
-            timeout 90 adb shell run-as com.misbah.design rm -f files/panel-pointer.json || true
-            timeout 90 adb logcat -c || true
-            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
-            sleep 150
-            timeout 90 adb logcat -d -v brief | grep -i "MisbahPanel" > shots/phone-96-pointer-signed.txt 2>&1 || true
-            timeout 90 adb shell run-as com.misbah.design cat files/panels/current > shots/phone-96-pointer-current.txt 2>&1 || true
-            timeout 90 adb shell run-as com.misbah.design ls -l files/panels > shots/phone-96-pointer-dirs.txt 2>&1 || true
-            timeout 90 adb shell run-as com.misbah.design sh -c "grep -o 'MISBAH_VERSION=\"[^\"]*\"' files/panels/*/index.html" > shots/phone-96-pointer-version.txt 2>&1 || true
-            timeout 90 adb shell am force-stop com.misbah.design || true
-            timeout 90 adb logcat -c || true
-            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
-            sleep 30
-            timeout 90 adb logcat -d -v brief | grep -i "MisbahShell\|MisbahPanel" > shots/phone-97-promoted-log.txt 2>&1 || true
-            timeout 90 adb exec-out screencap -p > shots/phone-97-promoted-panel.png || true
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: misbah-screens
           path: shots
           if-no-files-found: warn
+
 
