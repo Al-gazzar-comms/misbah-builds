@@ -42,7 +42,7 @@ jobs:
           # emulator, so the walk renders the same source for the emulator's ABI. This was pinned
           # to the 4.3.1 commit and stayed there while main moved: every walk since has been
           # photographing old code, which is why fixes looked like they had not landed.
-          ref: e7b777afbd8bd13e13540517f8ac2bc7be40ad43
+          ref: 69941fb71a900ee33bd475410ac09d619cf62b42
 
       - name: Rust 1.100.0 with the emulator target
         run: |
@@ -116,6 +116,11 @@ jobs:
           CARGO_PROFILE_DEV_INCREMENTAL: "false"
           RUSTFLAGS: "-C debuginfo=0"
         run: |
+          # This build is the instrument, not the product: debuggable so the intent extra that
+          # opens the New Document window is honoured and run-as can read the app's files. The APK
+          # that goes to a person is packed from the same manifest without this line.
+          sed -i 's|<application|<application android:debuggable="true"|' android/AndroidManifest.xml
+          grep -m1 -A2 "<application" android/AndroidManifest.xml
           cargo build -p photocraft-android --target x86_64-linux-android
           mkdir -p apk apk-old
           OUT="$PWD/apk" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
@@ -204,18 +209,25 @@ jobs:
             timeout 90 adb shell run-as com.misbah.design ls -la files/panels > shots/12-panels-dir.txt 2>&1 || true
             # The panel's own window is a WebView; its handle is at the left edge, logged by the shell.
             timeout 90 adb logcat -d -s MisbahShell:* > shots/12-shell.txt 2>&1 || true
-            # ---- the window, opened by the debug extra rather than by a tap: the editor is one
-            # SurfaceView with no accessibility tree, and the menu bar sits against the screen's
-            # edge. A release build cannot reach this - the shell checks FLAG_DEBUGGABLE first.
-            timeout 90 adb shell am force-stop com.misbah.design || true
-            sleep 2
-            timeout 90 adb logcat -c || true
-            timeout 90 adb shell am start -W -n com.misbah.design/.MisbahActivity --ez newDocument true > shots/13-start-extra.txt 2>&1 || true
-            sleep 18
+            # ---- the editor first (the taps that have worked), then the window asked for on the
+            # running app: the activity's own onNewIntent takes the extra, and the next frame opens
+            # the New Document window. Debug builds only - the shell checks FLAG_DEBUGGABLE.
+            timeout 90 adb shell input tap 640 400 || true
+            sleep 10
+            timeout 90 adb shell input tap 640 366 || true
+            sleep 5
+            timeout 90 adb shell input tap 640 546 || true
+            sleep 5
+            timeout 90 adb shell input tap 640 600 || true
+            sleep 5
+            timeout 90 adb shell input tap 640 372 || true
+            sleep 14
+            timeout 90 adb exec-out screencap -p > shots/12b-before-extra.png || true
+            timeout 90 adb shell dumpsys activity activities | grep -m1 -i "mResumedActivity" > shots/12b-foreground.txt 2>&1 || true
+            timeout 90 adb shell am start -n com.misbah.design/.MisbahActivity --ez newDocument true > shots/13-start-extra.txt 2>&1 || true
+            sleep 10
             timeout 90 adb exec-out screencap -p > shots/14-dialog.png || true
-            timeout 90 adb logcat -d | grep -i "dialogs: open=\|panel surface\|text chip\|panel shown\|panel hidden\|new document window" | tail -25 > shots/14-dialog-log.txt 2>&1 || true
-            timeout 90 adb shell dumpsys activity activities | grep -m1 -i "mResumedActivity" > shots/14-foreground.txt 2>&1 || true
-            # Create is the window's default button.
+            timeout 90 adb logcat -d | grep -i "dialogs: open=\|panel surface\|text chip\|panel shown\|panel hidden\|new document window\|new document extra" | tail -25 > shots/14-dialog-log.txt 2>&1 || true
             timeout 90 adb exec-out screencap -p > /tmp/now.png || true
             D=$(md5sum /tmp/now.png | cut -d' ' -f1)
             timeout 90 adb shell input keyevent 66 || true
