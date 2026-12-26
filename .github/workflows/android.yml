@@ -40,9 +40,12 @@ jobs:
       - name: Rust 1.100.0 with the Android targets
         run: |
           rustup toolchain install 1.100.0 --profile minimal \
-            --target aarch64-linux-android --target x86_64-linux-android
+            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
           rustup default 1.100.0
           rustc -V
+          # Printed so a missing target is a line in the log, not an E0463 "can't find crate for
+          # `std`" twenty minutes later in the second build step.
+          rustup target list --installed
 
       - name: "Android SDK: NDK, build-tools, platform"
         run: |
