@@ -235,6 +235,9 @@ jobs:
             timeout 90 adb shell input tap 1013 470 || true
             sleep 12
             timeout 90 adb exec-out screencap -p > shots/phone-24-panel.png || true
+            timeout 90 adb shell input swipe 900 500 900 200 300 || true
+            sleep 3
+            timeout 90 adb exec-out screencap -p > shots/phone-90-fonts.png || true
             timeout 90 adb shell uiautomator dump /sdcard/ui-panel.xml >/dev/null 2>&1 || true
             timeout 90 adb shell cat /sdcard/ui-panel.xml > shots/phone-24-panel-tree.xml 2>&1 || true
             # The handle the shell adds sits at the panel's left edge. Its position is in the shell's
@@ -297,6 +300,8 @@ jobs:
             P=$(grep -o "panel handle at [0-9]*,[0-9]*" shots/phone-60-shell.txt 2>/dev/null | tail -1 | sed 's/.*at //'); HX=${P%%,*}; HY=${P#*,}; timeout 90 adb shell input tap $(( ${HX:-0} + 26 )) $(( ${HY:-0} + 24 )) || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-31b-panel-down.png || true
+            timeout 60 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true
+            sleep 6
             timeout 90 adb shell input tap 818 32 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-32-help-menu.png || true
@@ -347,6 +352,8 @@ jobs:
             # the app's own Arabic tools window, bottom left, and its text box
             timeout 90 adb shell input tap 200 575 || true
             sleep 5
+            timeout 60 adb shell am start -n com.misbah.design/.MisbahActivity > /dev/null 2>&1 || true
+            sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-61-arabic-tools.png || true
             # The text box, mid-window: the tap last time landed under it and nothing was focused.
             timeout 90 adb shell input tap 800 300 || true
