@@ -691,25 +691,40 @@ jobs:
             timeout 90 adb shell dumpsys window > shots/52-window-gate.txt 2>&1 || true
             ls -la shots
 
-            # The panel self-update, proved on the device rather than asserted. The host's pointer
-            # today is unsigned, so this launch must refuse it and keep the bundled panel.
+            # The panel self-update, proved on the device rather than asserted. Refusal uses a
+            # pointer staged in the app's own files (a debuggable build only), the promote uses the
+            # real signed pointer from the real host.
             timeout 90 adb shell pm clear com.misbah.design || true
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
+            sleep 20
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            printf '{"version":"1.99.0","url":"https://misbah-plugins.surge.sh/v1.99.0/x.zip","sha256":"935feb39170068abc83e245c97966e0cf030dbfc987a8b6ea9cf02856ff4f2a0","bytes":26955130}' > /tmp/unsigned.json
+            timeout 60 adb push /tmp/unsigned.json /data/local/tmp/unsigned.json > /dev/null 2>&1 || true
+            timeout 90 adb shell run-as com.misbah.design cp /data/local/tmp/unsigned.json files/panel-pointer.json || true
             timeout 90 adb logcat -c || true
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
             sleep 25
             timeout 90 adb logcat -d -v brief | grep -i "MisbahPanel" > shots/phone-95-pointer-unsigned.txt 2>&1 || true
             timeout 90 adb exec-out screencap -p > shots/phone-95-pointer-unsigned.png || true
-            # The publisher publishes the signed pointer now; the next launch must promote it.
             timeout 90 adb shell am force-stop com.misbah.design || true
+            printf '{"version":"1.99.0","url":"https://misbah-plugins.surge.sh/v1.99.0/x.zip","sha256":"935feb39170068abc83e245c97966e0cf030dbfc987a8b6ea9cf02856ff4f2a0","bytes":26955130,"signature":"bb804c7cfda9c55284a23fd7f6055db144adac33b94a97ba484a0b3d0777278d18da6fc13ad198c4b2cb0d14377d1fc3b42df77406abff5b7684ae846a44770b"}' > /tmp/tampered.json
+            timeout 60 adb push /tmp/tampered.json /data/local/tmp/tampered.json > /dev/null 2>&1 || true
+            timeout 90 adb shell run-as com.misbah.design cp /data/local/tmp/tampered.json files/panel-pointer.json || true
+            timeout 90 adb logcat -c || true
+            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
+            sleep 25
+            timeout 90 adb logcat -d -v brief | grep -i "MisbahPanel" > shots/phone-96-pointer-tampered.txt 2>&1 || true
+            timeout 90 adb exec-out screencap -p > shots/phone-96-pointer-tampered.png || true
+            timeout 90 adb shell am force-stop com.misbah.design || true
+            timeout 90 adb shell run-as com.misbah.design rm -f files/panel-pointer.json || true
             timeout 90 adb logcat -c || true
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
             sleep 150
             timeout 90 adb logcat -d -v brief | grep -i "MisbahPanel" > shots/phone-96-pointer-signed.txt 2>&1 || true
-            # What is on disk is the proof of what was promoted, not the log's word for it.
             timeout 90 adb shell run-as com.misbah.design cat files/panels/current > shots/phone-96-pointer-current.txt 2>&1 || true
             timeout 90 adb shell run-as com.misbah.design ls -l files/panels > shots/phone-96-pointer-dirs.txt 2>&1 || true
             timeout 90 adb shell run-as com.misbah.design sh -c "grep -o 'MISBAH_VERSION=\"[^\"]*\"' files/panels/*/index.html" > shots/phone-96-pointer-version.txt 2>&1 || true
-            # And the next launch serves it.
             timeout 90 adb shell am force-stop com.misbah.design || true
             timeout 90 adb logcat -c || true
             timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > /dev/null 2>&1 || true
