@@ -1,4 +1,5 @@
 # Builds the Misbah Android app.
+# Rebuild trigger: 2026-12-26 01:05 — version.txt fixed (4.3.1 / 40301).
 #
 # This repository holds the build workflow and the releases, and no source: the code is
 # checked out from the private repository with a token kept as a repository secret. Public
@@ -9,7 +10,7 @@ name: android-apk
 # second one in parallel: two builds at once cost the runner minutes twice and can publish over each
 # other.
 concurrency:
-  group: walk-about
+  group: android-apk
   cancel-in-progress: false
 
 on:
@@ -26,28 +27,25 @@ on:
   workflow_dispatch:
 
 jobs:
-  walk:
-    # No `needs: apk`: the screenshots are the thing that tells us what the interface looks like, and
-    # waiting behind the three-ABI phone build doubles how long it takes to see them. This job builds
-    # its own x86_64 APK and runs the emulator alongside the phone build.
+  apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
           # The source lives in the private repository; this one holds the workflow only.
           repository: Al-gazzar-comms/misbah-native
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
-          # The source the published APK itself is arm64/armv7 and cannot run on this x86_64
-          # emulator, so the walk renders the same source for the emulator's ABI. This was pinned
-          # to the 4.3.1 commit and stayed there while main moved: every walk since has been
-          # photographing old code, which is why fixes looked like they had not landed.
-          ref: cf25c21401355c6b69ebae610292973d796f7b1d
 
-      - name: Rust 1.100.0 with the emulator target
+      - name: Rust 1.100.0 with the Android targets
         run: |
-          rustup toolchain install 1.100.0 --profile minimal --target x86_64-linux-android
+          rustup toolchain install 1.100.0 --profile minimal \
+            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
           rustup default 1.100.0
+          rustc -V
+          # Printed so a missing target is a line in the log, not an E0463 "can't find crate for
+          # `std`" twenty minutes later in the second build step.
+          rustup target list --installed
 
       - name: "Android SDK: NDK, build-tools, platform"
         run: |
@@ -59,12 +57,19 @@ jobs:
           NDK="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p .cargo
           cat > .cargo/config.toml <<EOF
+          [target.aarch64-linux-android]
+          linker = "$NDK/aarch64-linux-android24-clang"
+          [target.armv7-linux-androideabi]
+          linker = "$NDK/armv7a-linux-androideabi24-clang"
           [target.x86_64-linux-android]
           linker = "$NDK/x86_64-linux-android24-clang"
           [env]
-          CC_x86_64_linux_android = "$NDK/x86_64-linux-android24-clang"
-          AR_x86_64_linux_android = "$NDK/llvm-ar"
+          CC_aarch64_linux_android = "$NDK/aarch64-linux-android24-clang"
+          AR_aarch64_linux_android = "$NDK/llvm-ar"
+          CC_armv7_linux_androideabi = "$NDK/armv7a-linux-androideabi24-clang"
+          AR_armv7_linux_androideabi = "$NDK/llvm-ar"
           EOF
+          cat .cargo/config.toml
 
       - name: Interface catalogs at the pinned revision
         run: |
@@ -81,132 +86,193 @@ jobs:
           touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
 
       - name: The name on every screen is the app's own
-        # The Arabic catalog is the framework's, and its translations carry the framework's name:
+        # The catalog is the framework's, and its translations carry the framework's name:
         # "About PhotoCraft", "PhotoCraft Defaults", "PhotoCraft on GitHub". The English column is
-        # the lookup key and stays untouched; only the translation is rewritten, so every row still
-        # resolves and every screen reads «مصباح».
+        # the lookup key and stays untouched; every translation column is rewritten — «مصباح» in
+        # Arabic, «Misbah» elsewhere — so every row still resolves and no screen reads the old name.
         run: |
           python3 - <<'EOF'
           import glob
           changed = 0
-          for path in glob.glob('craft-i18n/locales/ar/*.tsv'):
+          for path in glob.glob('craft-i18n/locales/*/*.tsv'):
+              # Every language, not only Arabic: the catalog ships translations for about twenty
+              # of them and each one carries the framework's name in its own sentences. Only the
+              # translation column is rewritten; the English column is the lookup key and stays,
+              # so every row still resolves.
+              arabic = '/ar/' in path.replace('\\', '/')
+              name = 'مصباح' if arabic else 'Misbah'
               rows = []
               for line in open(path, encoding='utf-8'):
                   fields = line.rstrip('\n').split('\t')
-                  if len(fields) >= 3 and 'PhotoCraft' in fields[2]:
-                      fields[2] = fields[2].replace('PhotoCraft', 'مصباح')
-                      changed += 1
+                  for i in range(2, len(fields)):
+                      if 'PhotoCraft' in fields[i]:
+                          fields[i] = fields[i].replace('PhotoCraft', name)
+                          changed += 1
                   rows.append('\t'.join(fields))
               open(path, 'w', encoding='utf-8').write('\n'.join(rows) + '\n')
-          print(f"arabic rows renamed: {changed}")
+          print(f"catalog rows renamed: {changed}")
           EOF
 
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+          workspaces: ". -> target"
 
-      - name: Build the emulator ABI and package
-        # Debug on purpose: this build exists to render the UI for screenshots, so it skips the
-        # optimisation work the phone build does.
+      - name: Build the native library (arm64-v8a)
         env:
           CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
-          CARGO_BUILD_JOBS: 4
-          CARGO_PROFILE_DEV_OPT_LEVEL: 0
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_PROFILE_DEV_INCREMENTAL: "false"
-          RUSTFLAGS: "-C debuginfo=0"
+          CARGO_BUILD_JOBS: 2
+          # LTO restored. The release build was overriding upstream's own profile (lto="thin",
+          # codegen-units=1) with lto=off and 16 units, which left a 176.5 MB .so, ~298k
+          # relocations and 23.6 MB of .eh_frame. Upstream sets these for a reason: the library is
+          # a whole-program of Rust crates, and without LTO every crate boundary keeps its own copy
+          # of generic code.
+          RUSTFLAGS: "-C debuginfo=0 -C force-unwind-tables=no -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,max-page-size=16384"
+          # opt-level 3 measured 209 MB, larger than the 157 MB it replaced: -O3 inlines and
+          # unrolls, and this library is one whole program of Rust crates. `s` asks for size
+          # instead, and codegen-units 1 (upstream's own setting) lets LTO see every crate.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_DEBUG: 0
         run: |
-          # This build is the instrument, not the product: debuggable so the intent extra that
-          # opens the New Document window is honoured and run-as can read the app's files. The APK
-          # that goes to a person is packed from the same manifest without this line.
-          sed -i 's|<application|<application android:debuggable="true"|' android/AndroidManifest.xml
-          grep -m1 -A2 "<application" android/AndroidManifest.xml
-          cargo build -p photocraft-android --target x86_64-linux-android
-          mkdir -p apk apk-old
-          OUT="$PWD/apk" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
-          # The same build under a lower version number, for the update gate's proof: the published
-          # version.json says 4.2.8, so a build that calls itself 4.0.0 must refuse to open. Packed
-          # here rather than inside the emulator step, where a second pack died without a message.
-          cp android/version.txt /tmp/version.bak
-          printf '4.0.0\n40000\n' > android/version.txt
-          OUT="$PWD/apk-old" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
-          cp /tmp/version.bak android/version.txt
+          cargo build -p photocraft-android --target aarch64-linux-android --release
 
-      - name: Free disk space for the emulator
-        # The x86_64 compile leaves a target directory of several gigabytes on a runner with about
-        # 14 GB free, and the emulator action then has no room for its system image (the failure was
-        # "No space left on device" while preparing the Intel x86_64 image). The NDK and the runner's
-        # preinstalled toolchains are not needed once the APK is packaged.
+      - name: Build the native library (armeabi-v7a)
+        # 32-bit ARM, for a phone whose ABI we have not seen: without it the installer refuses the
+        # APK with "App not installed" and nothing says why.
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+          CARGO_BUILD_JOBS: 2
+          # LTO restored. The release build was overriding upstream's own profile (lto="thin",
+          # codegen-units=1) with lto=off and 16 units, which left a 176.5 MB .so, ~298k
+          # relocations and 23.6 MB of .eh_frame. Upstream sets these for a reason: the library is
+          # a whole-program of Rust crates, and without LTO every crate boundary keeps its own copy
+          # of generic code.
+          RUSTFLAGS: "-C debuginfo=0 -C force-unwind-tables=no -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,max-page-size=16384"
+          # opt-level 3 measured 209 MB, larger than the 157 MB it replaced: -O3 inlines and
+          # unrolls, and this library is one whole program of Rust crates. `s` asks for size
+          # instead, and codegen-units 1 (upstream's own setting) lets LTO see every crate.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_DEBUG: 0
         run: |
-          df -h /
-          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
-          sudo docker image prune -af || true
-          sudo apt-get clean || true
-          df -h /
+          cargo build -p photocraft-android --target armv7-linux-androideabi --release
 
-      - name: Enable KVM
+      - name: Measure the native libraries
+        # What the patch is meant to change, printed as numbers: the section sizes, the LOAD
+        # alignment (Android 15+ needs 0x4000), the relocation count and the file size.
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          for abi in aarch64-linux-android armv7-linux-androideabi; do
+            so="target/$abi/release/libphotocraft_android.so"
+            echo "===== $abi"
+            ls -l "$so"
+            echo "--- largest sections"
+            readelf -SW "$so" | awk 'NR>5 && NF>6 {print $3, $7, $2}' | sort -k2 -n -r | head -8
+            echo "--- LOAD segments (p_align must be 0x4000)"
+            readelf -lW "$so" | grep LOAD || true
+            echo "--- relocations"
+            readelf -rW "$so" | wc -l
+            echo "--- eh_frame"
+            readelf -SW "$so" | grep -E "eh_frame|eh_frame_hdr" || true
+          done
 
-      - name: Boot the emulator, install, open and capture
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          # The google_apis image is the one that ships a WebView provider. The plain AOSP image
-          # has none, and the plugin panel is a WebView, so on `default` it cannot be built at all.
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
-          # The emulator action runs this script one line at a time, each in its own `sh -c`, so
-          # there are no shell functions or multi-line blocks here: one command per line, and
-          # `|| true` so a step that cannot run still leaves the log behind for the next look.
-          script: |
-            mkdir -p shots
-            timeout 90 adb shell getprop ro.build.version.release > shots/00-device.txt 2>&1 || true
-            timeout 90 adb shell wm size 720x1280 || true
-            timeout 90 adb shell wm density 320 || true
-            timeout 90 adb shell settings put system accelerometer_rotation 0 || true
-            timeout 90 adb shell settings put system user_rotation 1 || true
-            timeout 90 adb shell svc power stayon true || true
-            timeout 90 adb install -r apk/misbah-native.apk > shots/01-install.txt 2>&1 || true
-            timeout 90 adb shell svc wifi disable || true
-            timeout 90 adb shell svc data disable || true
-            timeout 90 adb shell am force-stop com.misbah.design || true
-            sleep 3
-            timeout 90 adb logcat -c || true
-            timeout 90 adb shell am start -W -n com.misbah.design/com.misbah.design.MisbahActivity > shots/10-start.txt 2>&1 || true
-            sleep 14
-            timeout 90 adb shell input tap 640 400 || true
-            sleep 10
-            timeout 90 adb shell input tap 640 366 || true
-            sleep 5
-            timeout 90 adb shell input tap 640 546 || true
-            sleep 5
-            timeout 90 adb shell input tap 640 600 || true
-            sleep 5
-            timeout 90 adb shell input tap 640 372 || true
-            sleep 14
-            timeout 90 adb exec-out screencap -p > shots/12-editor.png || true
-            timeout 90 adb exec-out screencap -p > /tmp/beforehelp.png || true
-            BH=$(md5sum /tmp/beforehelp.png | cut -d' ' -f1)
-            timeout 90 adb shell input tap 818 32 || true
-            sleep 4
-            timeout 90 adb exec-out screencap -p > shots/20-help-menu.png || true
-            timeout 90 adb shell input text about || true
-            sleep 3
-            timeout 90 adb shell input keyevent 66 || true
-            i=0; while [ $i -lt 10 ]; do timeout 90 adb exec-out screencap -p > /tmp/about.png; A=$(md5sum /tmp/about.png | cut -d' ' -f1); if [ "$A" != "$BH" ]; then break; fi; i=$((i+1)); sleep 2; done
-            sleep 3
-            timeout 90 adb exec-out screencap -p > shots/21-about.png || true
-            timeout 90 adb logcat -d -v brief > shots/22-logcat.txt 2>&1 || true
+      - name: Package and sign the APK
+        run: |
+          export OUT="$PWD/out"
+          # Both phone ABIs: a 32-bit Android cannot install an arm64-only APK, and the installer
+          # says only "App not installed". A universal APK is the only shape that cannot fail that
+          # way on a phone whose ABI we have not seen.
+          bash android/pack.sh \
+            "$PWD/target/aarch64-linux-android/release/libphotocraft_android.so:arm64-v8a" \
+            "$PWD/target/armv7-linux-androideabi/release/libphotocraft_android.so:armeabi-v7a"
+          ls -la out
+          # What the installer will see: the SDK range, the ABIs inside, the version code and the
+          # signing certificate. An "App not installed" on a phone is answered by these lines.
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging out/misbah-native.apk | grep -E "package:|sdkVersion|targetSdkVersion|native-code" || true
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs out/misbah-native.apk | head -4 || true
+          unzip -l out/misbah-native.apk | grep "lib/" || true
+          ls -l out/misbah-native.apk
+          sha256sum out/misbah-native.apk
+          md5sum out/misbah-native.apk
 
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: walk-about
-          path: shots
-          if-no-files-found: warn
+          name: misbah-native-apk
+          path: out/misbah-native.apk
+          if-no-files-found: error
 
+  tools-tests:
+    # A host build of the same crate: it compiles the Arabic text tools and runs their own tests, so
+    # a mistake in them shows up in minutes rather than at the end of an Android build. It is not
+    # part of the APK, so it never holds the APK up.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The source lives in the private repository; this one holds the workflow only.
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+      - name: Rust 1.100.0
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+      - name: Interface catalogs at the pinned revision
+        run: |
+          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
+          # buttons and the task bar's labels have no rows there yet.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          # The shell's own words are read from the shared catalog, so the rows go there too.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
+          # The catalog lives outside this package and the build script only watches its
+          # directory variable, so a cached build would embed the old rows: touch the script
+          # to make it read the catalog again.
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
+
+      - name: The name on every screen is the app's own
+        # The catalog is the framework's, and its translations carry the framework's name:
+        # "About PhotoCraft", "PhotoCraft Defaults", "PhotoCraft on GitHub". The English column is
+        # the lookup key and stays untouched; every translation column is rewritten — «مصباح» in
+        # Arabic, «Misbah» elsewhere — so every row still resolves and no screen reads the old name.
+        run: |
+          python3 - <<'EOF'
+          import glob
+          changed = 0
+          for path in glob.glob('craft-i18n/locales/*/*.tsv'):
+              # Every language, not only Arabic: the catalog ships translations for about twenty
+              # of them and each one carries the framework's name in its own sentences. Only the
+              # translation column is rewritten; the English column is the lookup key and stays,
+              # so every row still resolves.
+              arabic = '/ar/' in path.replace('\\', '/')
+              name = 'مصباح' if arabic else 'Misbah'
+              rows = []
+              for line in open(path, encoding='utf-8'):
+                  fields = line.rstrip('\n').split('\t')
+                  for i in range(2, len(fields)):
+                      if 'PhotoCraft' in fields[i]:
+                          fields[i] = fields[i].replace('PhotoCraft', name)
+                          changed += 1
+                  rows.append('\t'.join(fields))
+              open(path, 'w', encoding='utf-8').write('\n'.join(rows) + '\n')
+          print(f"catalog rows renamed: {changed}")
+          EOF
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: ". -> target"
+      - name: The Arabic text tools' own tests
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+          CARGO_BUILD_JOBS: 2
+        run: cargo test -p photocraft-android --lib arabic
