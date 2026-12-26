@@ -304,9 +304,26 @@ jobs:
             sleep 6
             # A document first: the editor, its menu bar and a canvas only exist after one is
             # created, and the last runs typed and looked for About on the start screen.
-            timeout 90 adb shell input tap 640 415 || true
+            timeout 90 adb shell input tap 241 191 || true
             sleep 12
             timeout 90 adb exec-out screencap -p > shots/phone-59-document.png || true
+            sleep 6
+            timeout 90 adb exec-out screencap -p > shots/phone-59b-doc-open.png || true
+            # The panel's tab bar is the way into every section, and on a phone it used to scroll
+            # away. Scroll the panel's page back to the top and photograph the bar where it is.
+            timeout 90 adb shell input swipe 840 180 840 560 300 || true
+            sleep 2
+            timeout 90 adb shell input swipe 840 180 840 560 300 || true
+            sleep 2
+            timeout 90 adb shell input swipe 840 180 840 560 300 || true
+            sleep 3
+            timeout 90 adb exec-out screencap -p > shots/phone-58-tabbar-top.png || true
+            # The bar scrolls sideways; «خطوط إضافية» sits after «الخطوط», off the right edge.
+            timeout 90 adb shell input swipe 1150 42 560 42 400 || true
+            sleep 2
+            timeout 90 adb shell input swipe 1150 42 560 42 400 || true
+            sleep 3
+            timeout 90 adb exec-out screencap -p > shots/phone-58b-tabbar-swiped.png || true
             timeout 90 adb shell input tap 818 32 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-32-help-menu.png || true
@@ -361,7 +378,7 @@ jobs:
             sleep 6
             # A document first: the editor, its menu bar and a canvas only exist after one is
             # created, and the last runs typed and looked for About on the start screen.
-            timeout 90 adb shell input tap 640 415 || true
+            timeout 90 adb shell input tap 241 191 || true
             sleep 12
             timeout 90 adb exec-out screencap -p > shots/phone-59-document.png || true
             timeout 90 adb exec-out screencap -p > shots/phone-61-arabic-tools.png || true
@@ -437,6 +454,24 @@ jobs:
             T=$(echo "$B" | sed -n 's/.*\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\].*/\1 \2 \3 \4/p'); set -- $T; timeout 90 adb shell input tap $(( ${1:-0} + ${3:-0} )) $(( (${2:-0} + ${4:-0}) / 2 )) >> shots/phone-63e-sheet-paste.txt 2>&1 || true
             sleep 5
             timeout 90 adb exec-out screencap -p > shots/phone-63g-arabic-on-canvas.png || true
+            # The panel's own export button, in the editor tab's left column under «تصدير»: scroll
+            # that column, photograph where it lands, then press it.
+            timeout 90 adb shell input swipe 620 560 620 200 300 || true
+            sleep 2
+            timeout 90 adb shell input swipe 620 560 620 200 300 || true
+            sleep 2
+            timeout 90 adb shell input swipe 620 560 620 200 300 || true
+            sleep 3
+            timeout 90 adb exec-out screencap -p > shots/phone-74b-panel-export.png || true
+            timeout 90 adb shell input tap 600 560 || true
+            sleep 8
+            timeout 90 adb exec-out screencap -p > shots/phone-75b-export-tap.png || true
+            timeout 90 adb logcat -d -v brief > shots/phone-76b-export-log.txt 2>&1 || true
+            # Whatever it wrote, it is in the app's own files, which adb cannot list: run-as can.
+            timeout 90 adb shell run-as com.misbah.design find . -name "*.png" -print > shots/phone-77-export-paths.txt 2>&1 || true
+            timeout 90 adb shell run-as com.misbah.design ls -lR . >> shots/phone-77-export-paths.txt 2>&1 || true
+            EXP=$(grep -o "[^ ]*\.png" shots/phone-77-export-paths.txt | head -1); echo "exported=$EXP" >> shots/phone-77-export-paths.txt
+            if [ -n "$EXP" ]; then timeout 90 adb exec-out run-as com.misbah.design cat "$EXP" > "shots/exported-$(basename "$EXP")" || true; fi
             timeout 90 adb logcat -d -s MisbahShell:* photocraft_android:* > shots/phone-63h-arabic-log.txt 2>&1 || true
             # ---- the full pass: the design survives a restart, and the handle remembers
             P=$(grep -o "panel handle at [0-9]*,[0-9]*" shots/phone-60-shell.txt 2>/dev/null | tail -1 | sed 's/.*at //'); HX=${P%%,*}; HY=${P#*,}; timeout 90 adb shell input tap $(( ${HX:-0} + 26 )) $(( ${HY:-0} + 24 )) || true
