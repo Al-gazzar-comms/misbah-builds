@@ -42,7 +42,7 @@ jobs:
           # emulator, so the walk renders the same source for the emulator's ABI. This was pinned
           # to the 4.3.1 commit and stayed there while main moved: every walk since has been
           # photographing old code, which is why fixes looked like they had not landed.
-          ref: de6e187
+          ref: de6e18705741a79e3caf8670dffc518e94f84b74
 
       - name: Rust 1.100.0 with the emulator target
         run: |
