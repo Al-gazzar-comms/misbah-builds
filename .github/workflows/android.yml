@@ -306,6 +306,10 @@ jobs:
             # created, and the last runs typed and looked for About on the start screen.
             timeout 90 adb shell input tap 241 191 || true
             sleep 12
+            # The New Document dialog: Arabic now, and with no chip over it.
+            timeout 90 adb exec-out screencap -p > shots/phone-59-dialog.png || true
+            timeout 90 adb shell input tap 1146 474 || true
+            sleep 12
             timeout 90 adb exec-out screencap -p > shots/phone-59-document.png || true
             sleep 6
             timeout 90 adb exec-out screencap -p > shots/phone-59b-doc-open.png || true
@@ -440,7 +444,9 @@ jobs:
             timeout 90 adb shell input tap 300 320 || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-63c-text-tool.png || true
-            timeout 90 adb shell input tap 441 204 || true
+            # The chip sits above the handle: its place comes from the handle the shell logged,
+            # 48dp tall plus a 6dp gap, at this density.
+            P=$(grep -o "panel handle at [0-9]*,[0-9]*" shots/phone-60-shell.txt 2>/dev/null | tail -1 | sed 's/.*at //'); CX=${P%%,*}; CY=${P#*,}; timeout 90 adb shell input tap ${CX:-441} $(( ${CY:-312} - 108 )) || true
             sleep 4
             timeout 90 adb exec-out screencap -p > shots/phone-63d-sheet.png || true
             AR=$(printf 'مرحبا بالعالم من مصباح' | base64 -w0); timeout 90 adb shell am start -n com.misbah.clip/.Setter --es b64 "$AR" >> shots/phone-63e-sheet-paste.txt 2>&1 || true
