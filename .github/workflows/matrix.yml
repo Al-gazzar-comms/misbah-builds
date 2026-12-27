@@ -139,7 +139,7 @@ jobs:
           echo 'IyEvdXNyL2Jpbi9lbnYgYmFzaAojIE9uZSBkZXZpY2UsIG9uZSBhbnN3ZXI6IGRpZCB0aGUgYXBwIGRyYXcsIG9uIHdoYXQgYmFja2VuZCBhbmQgYWRhcHRlciwgaG93IG11Y2ggbWVtb3J5IGlzIGZyZWUsCiMgYW5kIHdoYXQgcmVzb2x1dGlvbiB0aGUgc3VyZmFjZSBhbmQgdGhlIHNjcmVlbiBoYXZlLiBXcml0dGVuIGZvciB0aGUgQVBJIG1hdHJpeC4Kc2V0IC11CkFQSz0iJHtBUEs6LX0iOyBQS0c9IiR7UEtHOi1jb20ubWlzYmFoLmRlc2lnbn0iOyBPVVQ9IiR7T1VUOi1wcm9iZX0iOyBBUEk9IiR7QVBJOi0wfSIKbWtkaXIgLXAgIiRPVVQiCnNheSgpeyBlY2hvICJbcHJvYmUgJEFQSV0gJCoiOyB9CmFkYiB3YWl0LWZvci1kZXZpY2UgfHwgdHJ1ZQppPTA7IHdoaWxlIFsgJGkgLWx0IDQwIF07IGRvIFsgIiQoYWRiIHNoZWxsIGdldHByb3Agc3lzLmJvb3RfY29tcGxldGVkIDI+L2Rldi9udWxsIHwgdHIgLWQgJ1xyJykiID0gIjEiIF0gJiYgYnJlYWs7IHNsZWVwIDU7IGk9JCgoaSsxKSk7IGRvbmUKc2F5ICJib290X2NvbXBsZXRlZCBhZnRlciAkKChpKjUpKXMiCmFkYiBzaGVsbCB3bSBzaXplID4gIiRPVVQvMDEtZGlzcGxheS50eHQiIDI+JjEgfHwgdHJ1ZQphZGIgc2hlbGwgd20gZGVuc2l0eSA+PiAiJE9VVC8wMS1kaXNwbGF5LnR4dCIgMj4mMSB8fCB0cnVlCmFkYiBzaGVsbCBnZXRwcm9wIHJvLmJ1aWxkLnZlcnNpb24uc2RrID4+ICIkT1VULzAxLWRpc3BsYXkudHh0IiAyPiYxIHx8IHRydWUKYWRiIGxvZ2NhdCAtRyA2NE0gfHwgdHJ1ZQphZGIgbG9nY2F0IC1jIHx8IHRydWUKaWYgWyAtbiAiJEFQSyIgXTsgdGhlbgogIGFkYiBpbnN0YWxsIC1yIC1nICIkQVBLIiA+ICIkT1VULzAzLWluc3RhbGwudHh0IiAyPiYxIHx8IHsgc2F5ICJpbnN0YWxsIGZhaWxlZCI7IGV4aXQgMTsgfQpmaQphZGIgc2hlbGwgYW0gc3RhcnQgLVcgLW4gIiRQS0cvLk1pc2JhaEFjdGl2aXR5IiA+ICIkT1VULzA0LXN0YXJ0LnR4dCIgMj4mMSB8fCB0cnVlCnNsZWVwIDYwCmFkYiBleGVjLW91dCBzY3JlZW5jYXAgLXAgPiAiJE9VVC8wNS1mcmFtZS5wbmciIDI+L2Rldi9udWxsIHx8IHRydWUKYWRiIGxvZ2NhdCAtZCA+ICIkT1VULzA2LWxvZ2NhdC50eHQiIDI+JjEgfHwgdHJ1ZQp7CiAgZ3JlcCAtaEUgInJlbmRlcjogfHRpbWluZzogZmlyc3QgZnJhbWV8cmVuZGVyIHBhdGg6fHNsb3cgZnJhbWUiICIkT1VULzA2LWxvZ2NhdC50eHQiIHwgaGVhZCAtMzAKICBlY2hvICItLS0gc3VyZmFjZSBhbmQgc2NyZWVuIgogIGFkYiBzaGVsbCBkdW1wc3lzIHdpbmRvdyBkaXNwbGF5cyAyPi9kZXYvbnVsbCB8IGdyZXAgLW0zIC1pICJjdXI9IiB8fCB0cnVlCiAgYWRiIHNoZWxsIGR1bXBzeXMgU3VyZmFjZUZsaW5nZXIgMj4vZGV2L251bGwgfCBncmVwIC1tMyAtaUUgIm1pc2JhaCIgfHwgdHJ1ZQogIGVjaG8gIi0tLSBtZW1vcnkiCiAgYWRiIHNoZWxsIGNhdCAvcHJvYy9tZW1pbmZvIDI+L2Rldi9udWxsIHwgZ3JlcCAtRSAiTWVtVG90YWx8TWVtQXZhaWxhYmxlIiB8fCB0cnVlCiAgZWNobyAiLS0tIHRoZSBhcHAncyBvd24gZGlhZ25vc3RpY3MgZmlsZSIKICBhZGIgc2hlbGwgY2F0IC9zZGNhcmQvQW5kcm9pZC9kYXRhLyRQS0cvZmlsZXMvbWlzYmFoLWRpYWcudHh0IDI+L2Rldi9udWxsIHwgdGFpbCAtNSB8fCB0cnVlCiAgYWRiIHNoZWxsIHJ1bi1hcyAkUEtHIGNhdCBmaWxlcy9taXNiYWgtZGlhZy50eHQgMj4vZGV2L251bGwgfCB0YWlsIC01IHx8IHRydWUKfSA+ICIkT1VULzA3LXJlbmRlci50eHQiIDI+JjEKY2F0ICIkT1VULzA3LXJlbmRlci50eHQiCg==' | base64 -d > probe.sh
           bash -n probe.sh && echo "probe.sh parses"
 
-      - name: API 21: boot, install, launch, read the facts
+      - name: "API 21: boot, install, launch, read the facts"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 21
@@ -151,7 +151,7 @@ jobs:
           script: |
             APK=apk/misbah-native.apk OUT="$PWD/probe-21" API=21 bash probe.sh || echo "probe exit=$?"
 
-      - name: API 23: boot, install, launch, read the facts
+      - name: "API 23: boot, install, launch, read the facts"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 23
@@ -163,7 +163,7 @@ jobs:
           script: |
             APK=apk/misbah-native.apk OUT="$PWD/probe-23" API=23 bash probe.sh || echo "probe exit=$?"
 
-      - name: API 27: boot, install, launch, read the facts
+      - name: "API 27: boot, install, launch, read the facts"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 27
@@ -175,7 +175,7 @@ jobs:
           script: |
             APK=apk/misbah-native.apk OUT="$PWD/probe-27" API=27 bash probe.sh || echo "probe exit=$?"
 
-      - name: API 29: boot, install, launch, read the facts
+      - name: "API 29: boot, install, launch, read the facts"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 29
@@ -187,7 +187,7 @@ jobs:
           script: |
             APK=apk/misbah-native.apk OUT="$PWD/probe-29" API=29 bash probe.sh || echo "probe exit=$?"
 
-      - name: API 33: boot, install, launch, read the facts
+      - name: "API 33: boot, install, launch, read the facts"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
