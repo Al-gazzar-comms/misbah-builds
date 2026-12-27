@@ -320,6 +320,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
           vulkaninfo --summary || true
+      - name: An Arabic font for the tests that draw Arabic
+        # The engine bundles Inter, which has no Arabic glyphs, and the app itself installs Alan Sans
+        # at start-up. A test that draws «م» on the host has nothing to draw it with, and 42 canvas
+        # tests failed on exactly that: No glyph for "م" (U+0645), installed fonts Inter only. The
+        # font goes where fontconfig looks, so the font stack can fall back to it.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-naskh-arabic fonts-hosny-amiri || \
+            sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-hosny-amiri
+          fc-cache -f
+          echo "Arabic faces fontconfig can see:"
+          fc-list :lang=ar family | sort -u | head -10
       - name: The canvas and its GPU compositor
         env:
           CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
