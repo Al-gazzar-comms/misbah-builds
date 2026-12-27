@@ -1,0 +1,38 @@
+name: probe2
+# The framework's dialog host: how a dialog is registered and how `get_mut::<T>` finds it. Needed to
+# know why a hosted dialog answers `None` while it is plainly on screen.
+on:
+  workflow_dispatch:
+concurrency:
+  group: probe2
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Clone craft-libs at the pinned rev and keep the dialog host
+        env:
+          T: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+        run: |
+          set -x
+          git clone --quiet --filter=blob:none --no-checkout "https://x-access-token:$T@github.com/storytold/craft-libs" libs
+          cd libs
+          git checkout --quiet 0352075f0a8acbd2e88290c6036838079dc6b6ea
+          mkdir -p ../out
+          grep -rl "fn get_mut" --include=*.rs crates > ../out/files.txt || true
+          grep -rl "HostedDialog" --include=*.rs crates/ui-* >> ../out/files.txt || true
+          sort -u ../out/files.txt -o ../out/files.txt
+          echo "--- files"; cat ../out/files.txt
+          n=0
+          while read -r f; do
+            n=$((n+1))
+            cp "$f" "../out/$(printf %02d "$n")-$(basename "$f")"
+          done < ../out/files.txt
+          ls -l ../out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: framework-dialogs
+          path: out
+          if-no-files-found: warn
