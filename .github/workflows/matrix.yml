@@ -23,6 +23,11 @@ on:
       - 'batch.py'
       - 'storage-relay/**'
       - '.github/workflows/storage.yml'
+      # An edit to either workflow file does not change the app, so it must not spend a 180-minute
+      # probe run. Without these two, a one-line change to android.yml starts this run and the APK
+      # build together and they queue behind each other.
+      - '.github/workflows/android.yml'
+      - '.github/workflows/matrix.yml'
   workflow_dispatch:
     inputs:
       api:
