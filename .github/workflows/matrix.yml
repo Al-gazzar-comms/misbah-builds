@@ -24,6 +24,16 @@ on:
       - 'storage-relay/**'
       - '.github/workflows/storage.yml'
   workflow_dispatch:
+    inputs:
+      api:
+        description: 'one API level to probe (21, 23, 27, 29, 33), or "all"'
+        default: 'all'
+      ref:
+        description: 'source ref to build and probe'
+        default: 'qa/audit'
+      boot_timeout:
+        description: 'emulator boot timeout, seconds'
+        default: '600'
 
 jobs:
   walk:
@@ -31,7 +41,7 @@ jobs:
     # waiting behind the three-ABI phone build doubles how long it takes to see them. This job builds
     # its own x86_64 APK and runs the emulator alongside the phone build.
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,7 +52,7 @@ jobs:
           # emulator, so the walk renders the same source for the emulator's ABI. This was pinned
           # to the 4.3.1 commit and stayed there while main moved: every walk since has been
           # photographing old code, which is why fixes looked like they had not landed.
-          ref: qa/audit
+          ref: ${{ inputs.ref }}
 
       - name: Rust 1.100.0 with the emulator target
         run: |
@@ -151,6 +161,7 @@ jobs:
           bash -n probe.sh && echo "probe.sh parses"
 
       - name: "API 21: boot, install, launch, read the facts"
+        if: github.event_name != 'workflow_dispatch' || inputs.api == 'all' || inputs.api == '21'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 21
@@ -163,6 +174,7 @@ jobs:
             APK=apk/misbah-native.apk OUT="$PWD/probe-21" API=21 bash probe.sh || echo "probe exit=$?"
 
       - name: "API 23: boot, install, launch, read the facts"
+        if: github.event_name != 'workflow_dispatch' || inputs.api == 'all' || inputs.api == '23'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 23
@@ -175,18 +187,24 @@ jobs:
             APK=apk/misbah-native.apk OUT="$PWD/probe-23" API=23 bash probe.sh || echo "probe exit=$?"
 
       - name: "API 27: boot, install, launch, read the facts"
+        if: github.event_name != 'workflow_dispatch' || inputs.api == 'all' || inputs.api == '27'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 27
-          target: google_apis
+          # The image for 27 was not found under google_apis on this runner ("Failed to find
+          # package 'system-images;android-27;google_apis;x86_64'"), so it boots from default.
+          target: default
           arch: x86_64
           ram-size: 2048M
           disable-animations: true
+          emulator-boot-timeout: ${{ inputs.boot_timeout }}
+          wipe-data: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
           script: |
             APK=apk/misbah-native.apk OUT="$PWD/probe-27" API=27 bash probe.sh || echo "probe exit=$?"
 
       - name: "API 29: boot, install, launch, read the facts"
+        if: github.event_name != 'workflow_dispatch' || inputs.api == 'all' || inputs.api == '29'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 29
@@ -199,6 +217,7 @@ jobs:
             APK=apk/misbah-native.apk OUT="$PWD/probe-29" API=29 bash probe.sh || echo "probe exit=$?"
 
       - name: "API 33: boot, install, launch, read the facts"
+        if: github.event_name != 'workflow_dispatch' || inputs.api == 'all' || inputs.api == '33'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
