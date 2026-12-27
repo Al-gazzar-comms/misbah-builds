@@ -1,0 +1,207 @@
+# Builds the Misbah Android app.
+#
+# This repository holds the build workflow and the releases, and no source: the code is
+# checked out from the private repository with a token kept as a repository secret. Public
+# repositories run Actions for free, which is why the workflow lives here.
+name: matrix
+
+# One build at a time. A push that lands while a build is running waits for it instead of starting a
+# second one in parallel: two builds at once cost the runner minutes twice and can publish over each
+# other.
+concurrency:
+  group: walk-panel4
+  cancel-in-progress: false
+
+on:
+  workflow_dispatch:
+
+jobs:
+  walk:
+    # No `needs: apk`: the screenshots are the thing that tells us what the interface looks like, and
+    # waiting behind the three-ABI phone build doubles how long it takes to see them. This job builds
+    # its own x86_64 APK and runs the emulator alongside the phone build.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The source lives in the private repository; this one holds the workflow only.
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          # The source the published APK itself is arm64/armv7 and cannot run on this x86_64
+          # emulator, so the walk renders the same source for the emulator's ABI. This was pinned
+          # to the 4.3.1 commit and stayed there while main moved: every walk since has been
+          # photographing old code, which is why fixes looked like they had not landed.
+          ref: 8a761709c04c688bcf73aa961be6b0f6b1e5cb2c
+
+      - name: Rust 1.100.0 with the emulator target
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --target x86_64-linux-android
+          rustup default 1.100.0
+
+      - name: "Android SDK: NDK, build-tools, platform"
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
+
+      - name: Android toolchain paths for cargo
+        run: |
+          NDK="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p .cargo
+          cat > .cargo/config.toml <<EOF
+          [target.x86_64-linux-android]
+          linker = "$NDK/x86_64-linux-android24-clang"
+          [env]
+          CC_x86_64_linux_android = "$NDK/x86_64-linux-android24-clang"
+          AR_x86_64_linux_android = "$NDK/llvm-ar"
+          EOF
+
+      - name: Interface catalogs at the pinned revision
+        run: |
+          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
+          # buttons and the task bar's labels have no rows there yet.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          # The shell's own words are read from the shared catalog, so the rows go there too.
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
+          # The catalog lives outside this package and the build script only watches its
+          # directory variable, so a cached build would embed the old rows: touch the script
+          # to make it read the catalog again.
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
+
+      - name: The name on every screen is the app's own
+        # The Arabic catalog is the framework's, and its translations carry the framework's name:
+        # "About PhotoCraft", "PhotoCraft Defaults", "PhotoCraft on GitHub". The English column is
+        # the lookup key and stays untouched; only the translation is rewritten, so every row still
+        # resolves and every screen reads «مصباح».
+        run: |
+          python3 - <<'EOF'
+          import glob
+          changed = 0
+          for path in glob.glob('craft-i18n/locales/ar/*.tsv'):
+              rows = []
+              for line in open(path, encoding='utf-8'):
+                  fields = line.rstrip('\n').split('\t')
+                  if len(fields) >= 3 and 'PhotoCraft' in fields[2]:
+                      fields[2] = fields[2].replace('PhotoCraft', 'مصباح')
+                      changed += 1
+                  rows.append('\t'.join(fields))
+              open(path, 'w', encoding='utf-8').write('\n'.join(rows) + '\n')
+          print(f"arabic rows renamed: {changed}")
+          EOF
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Build the emulator ABI and package
+        # Debug on purpose: this build exists to render the UI for screenshots, so it skips the
+        # optimisation work the phone build does.
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+          CARGO_BUILD_JOBS: 4
+          CARGO_PROFILE_DEV_OPT_LEVEL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_DEV_INCREMENTAL: "false"
+          RUSTFLAGS: "-C debuginfo=0"
+        run: |
+          # This build is the instrument, not the product: debuggable so the intent extra that
+          # opens the New Document window is honoured and run-as can read the app's files. The APK
+          # that goes to a person is packed from the same manifest without this line.
+          sed -i 's|<application|<application android:debuggable="true"|' android/AndroidManifest.xml
+          grep -m1 -A2 "<application" android/AndroidManifest.xml
+          cargo build -p photocraft-android --target x86_64-linux-android
+          mkdir -p apk
+          OUT="$PWD/apk" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
+
+      - name: Free disk space for the emulator
+        # The x86_64 compile leaves a target directory of several gigabytes on a runner with about
+        # 14 GB free, and the emulator action then has no room for its system image (the failure was
+        # "No space left on device" while preparing the Intel x86_64 image). The NDK and the runner's
+        # preinstalled toolchains are not needed once the APK is packaged.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          sudo apt-get clean || true
+          df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+
+      - name: The probe script
+        run: |
+          echo 'IyEvdXNyL2Jpbi9lbnYgYmFzaAojIE9uZSBkZXZpY2UsIG9uZSBhbnN3ZXI6IGRpZCB0aGUgYXBwIGRyYXcsIG9uIHdoYXQgYmFja2VuZCBhbmQgYWRhcHRlciwgaG93IG11Y2ggbWVtb3J5IGlzIGZyZWUsCiMgYW5kIHdoYXQgcmVzb2x1dGlvbiB0aGUgc3VyZmFjZSBhbmQgdGhlIHNjcmVlbiBoYXZlLiBXcml0dGVuIGZvciB0aGUgQVBJIG1hdHJpeC4Kc2V0IC11CkFQSz0iJHtBUEs6LX0iOyBQS0c9IiR7UEtHOi1jb20ubWlzYmFoLmRlc2lnbn0iOyBPVVQ9IiR7T1VUOi1wcm9iZX0iOyBBUEk9IiR7QVBJOi0wfSIKbWtkaXIgLXAgIiRPVVQiCnNheSgpeyBlY2hvICJbcHJvYmUgJEFQSV0gJCoiOyB9CmFkYiB3YWl0LWZvci1kZXZpY2UgfHwgdHJ1ZQppPTA7IHdoaWxlIFsgJGkgLWx0IDQwIF07IGRvIFsgIiQoYWRiIHNoZWxsIGdldHByb3Agc3lzLmJvb3RfY29tcGxldGVkIDI+L2Rldi9udWxsIHwgdHIgLWQgJ1xyJykiID0gIjEiIF0gJiYgYnJlYWs7IHNsZWVwIDU7IGk9JCgoaSsxKSk7IGRvbmUKc2F5ICJib290X2NvbXBsZXRlZCBhZnRlciAkKChpKjUpKXMiCmFkYiBzaGVsbCB3bSBzaXplID4gIiRPVVQvMDEtZGlzcGxheS50eHQiIDI+JjEgfHwgdHJ1ZQphZGIgc2hlbGwgd20gZGVuc2l0eSA+PiAiJE9VVC8wMS1kaXNwbGF5LnR4dCIgMj4mMSB8fCB0cnVlCmFkYiBzaGVsbCBnZXRwcm9wIHJvLmJ1aWxkLnZlcnNpb24uc2RrID4+ICIkT1VULzAxLWRpc3BsYXkudHh0IiAyPiYxIHx8IHRydWUKYWRiIGxvZ2NhdCAtRyA2NE0gfHwgdHJ1ZQphZGIgbG9nY2F0IC1jIHx8IHRydWUKaWYgWyAtbiAiJEFQSyIgXTsgdGhlbgogIGFkYiBpbnN0YWxsIC1yIC1nICIkQVBLIiA+ICIkT1VULzAzLWluc3RhbGwudHh0IiAyPiYxIHx8IHsgc2F5ICJpbnN0YWxsIGZhaWxlZCI7IGV4aXQgMTsgfQpmaQphZGIgc2hlbGwgYW0gc3RhcnQgLVcgLW4gIiRQS0cvLk1pc2JhaEFjdGl2aXR5IiA+ICIkT1VULzA0LXN0YXJ0LnR4dCIgMj4mMSB8fCB0cnVlCnNsZWVwIDYwCmFkYiBleGVjLW91dCBzY3JlZW5jYXAgLXAgPiAiJE9VVC8wNS1mcmFtZS5wbmciIDI+L2Rldi9udWxsIHx8IHRydWUKYWRiIGxvZ2NhdCAtZCA+ICIkT1VULzA2LWxvZ2NhdC50eHQiIDI+JjEgfHwgdHJ1ZQp7CiAgZ3JlcCAtaEUgInJlbmRlcjogfHRpbWluZzogZmlyc3QgZnJhbWV8cmVuZGVyIHBhdGg6fHNsb3cgZnJhbWUiICIkT1VULzA2LWxvZ2NhdC50eHQiIHwgaGVhZCAtMzAKICBlY2hvICItLS0gc3VyZmFjZSBhbmQgc2NyZWVuIgogIGFkYiBzaGVsbCBkdW1wc3lzIHdpbmRvdyBkaXNwbGF5cyAyPi9kZXYvbnVsbCB8IGdyZXAgLW0zIC1pICJjdXI9IiB8fCB0cnVlCiAgYWRiIHNoZWxsIGR1bXBzeXMgU3VyZmFjZUZsaW5nZXIgMj4vZGV2L251bGwgfCBncmVwIC1tMyAtaUUgIm1pc2JhaCIgfHwgdHJ1ZQogIGVjaG8gIi0tLSBtZW1vcnkiCiAgYWRiIHNoZWxsIGNhdCAvcHJvYy9tZW1pbmZvIDI+L2Rldi9udWxsIHwgZ3JlcCAtRSAiTWVtVG90YWx8TWVtQXZhaWxhYmxlIiB8fCB0cnVlCiAgZWNobyAiLS0tIHRoZSBhcHAncyBvd24gZGlhZ25vc3RpY3MgZmlsZSIKICBhZGIgc2hlbGwgY2F0IC9zZGNhcmQvQW5kcm9pZC9kYXRhLyRQS0cvZmlsZXMvbWlzYmFoLWRpYWcudHh0IDI+L2Rldi9udWxsIHwgdGFpbCAtNSB8fCB0cnVlCiAgYWRiIHNoZWxsIHJ1bi1hcyAkUEtHIGNhdCBmaWxlcy9taXNiYWgtZGlhZy50eHQgMj4vZGV2L251bGwgfCB0YWlsIC01IHx8IHRydWUKfSA+ICIkT1VULzA3LXJlbmRlci50eHQiIDI+JjEKY2F0ICIkT1VULzA3LXJlbmRlci50eHQiCg==' | base64 -d > probe.sh
+          bash -n probe.sh && echo "probe.sh parses"
+
+      - name: API 21: boot, install, launch, read the facts
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 21
+          target: google_apis
+          arch: x86_64
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            APK=apk/misbah-native.apk OUT="$PWD/probe-21" API=21 bash probe.sh || echo "probe exit=$?"
+
+      - name: API 23: boot, install, launch, read the facts
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 23
+          target: google_apis
+          arch: x86_64
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            APK=apk/misbah-native.apk OUT="$PWD/probe-23" API=23 bash probe.sh || echo "probe exit=$?"
+
+      - name: API 27: boot, install, launch, read the facts
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 27
+          target: google_apis
+          arch: x86_64
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            APK=apk/misbah-native.apk OUT="$PWD/probe-27" API=27 bash probe.sh || echo "probe exit=$?"
+
+      - name: API 29: boot, install, launch, read the facts
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          target: google_apis
+          arch: x86_64
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            APK=apk/misbah-native.apk OUT="$PWD/probe-29" API=29 bash probe.sh || echo "probe exit=$?"
+
+      - name: API 33: boot, install, launch, read the facts
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            APK=apk/misbah-native.apk OUT="$PWD/probe-33" API=33 bash probe.sh || echo "probe exit=$?"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrix-probe
+          path: probe-*
+          if-no-files-found: warn
