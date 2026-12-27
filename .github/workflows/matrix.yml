@@ -3,7 +3,7 @@
 # This repository holds the build workflow and the releases, and no source: the code is
 # checked out from the private repository with a token kept as a repository secret. Public
 # repositories run Actions for free, which is why the workflow lives here.
-name: android-apk
+name: matrix
 
 # One build at a time. A push that lands while a build is running waits for it instead of starting a
 # second one in parallel: two builds at once cost the runner minutes twice and can publish over each
