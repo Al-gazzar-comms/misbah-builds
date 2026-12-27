@@ -1,0 +1,215 @@
+# The review matrix for مصباح: builds the x86_64 test APK from the reviewed ref,
+# then runs the review driver on every Android API level in the matrix.
+#
+# This file lives on the default branch of this public repository because a
+# workflow_dispatch button only appears for a workflow that exists there. The
+# source it builds is the private repository, at the ref below, with the same
+# token android.yml uses.
+#
+# It is separate from android.yml on purpose: its own concurrency group, no
+# release, no publish, and nothing it does can cancel the app build.
+name: review
+
+concurrency:
+  group: review-matrix
+  cancel-in-progress: false
+
+on:
+  workflow_dispatch:
+    inputs:
+      api:
+        description: 'API level, or "all" for the five-device matrix'
+        default: 'all'
+      runs:
+        description: 'journey runs per device'
+        default: '4'
+      mode:
+        description: 'journey or calibrate'
+        default: 'journey'
+      seed:
+        description: 'random seed for the run ordering'
+        default: '1'
+      ref:
+        description: 'source ref to build and to read review/ from'
+        default: 'qa/audit'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          ref: ${{ inputs.ref }}
+
+      - name: Rust 1.100.0 with the emulator target
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --target x86_64-linux-android
+          rustup default 1.100.0
+
+      - name: "Android SDK: NDK, build-tools, platform"
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
+
+      - name: Android toolchain paths for cargo
+        run: |
+          NDK="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p .cargo
+          cat > .cargo/config.toml <<EOF
+          [target.x86_64-linux-android]
+          linker = "$NDK/x86_64-linux-android24-clang"
+          [env]
+          CC_x86_64_linux_android = "$NDK/x86_64-linux-android24-clang"
+          AR_x86_64_linux_android = "$NDK/llvm-ar"
+          EOF
+
+      - name: Interface catalogs at the pinned revision
+        run: |
+          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
+
+      - name: The name on every screen is the app's own
+        run: |
+          python3 - <<'EOF'
+          import glob
+          changed = 0
+          for path in glob.glob('craft-i18n/locales/ar/*.tsv'):
+              rows = []
+              for line in open(path, encoding='utf-8'):
+                  fields = line.rstrip('\n').split('\t')
+                  if len(fields) >= 3 and 'PhotoCraft' in fields[2]:
+                      fields[2] = fields[2].replace('PhotoCraft', 'مصباح')
+                      changed += 1
+                  rows.append('\t'.join(fields))
+              open(path, 'w', encoding='utf-8').write('\n'.join(rows) + '\n')
+          print(f"arabic rows renamed: {changed}")
+          EOF
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Build the emulator ABI and package
+        # Debug on purpose, and debuggable: the review driver reads the app's own
+        # files with run-as and opens the New Document window with an intent extra,
+        # and both need a debuggable build. The APK a person installs is packed
+        # from the same manifest without that line.
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+          CARGO_BUILD_JOBS: 4
+          CARGO_PROFILE_DEV_OPT_LEVEL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_DEV_INCREMENTAL: "false"
+          RUSTFLAGS: "-C debuginfo=0"
+        run: |
+          sed -i 's|<application|<application android:debuggable="true"|' android/AndroidManifest.xml
+          cargo build -p photocraft-android --target x86_64-linux-android
+          mkdir -p apk
+          OUT="$PWD/apk" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
+          ls -l apk/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review-apk
+          path: apk/
+          if-no-files-found: error
+
+  review:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(inputs.api == 'all' && '[21,23,27,29,33]' || format('[{0}]', inputs.api)) }}
+    steps:
+      - name: The review driver, from the reviewed ref
+        uses: actions/checkout@v4
+        with:
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          ref: ${{ inputs.ref }}
+          sparse-checkout: review
+          path: harness
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: review-apk
+          path: apk
+
+      - name: Free disk space for the emulator
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          sudo apt-get clean || true
+          df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Review on API ${{ matrix.api }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          ram-size: 2048M
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --max-minutes 230 --out results/${{ matrix.api }} --apk apk/misbah-native.apk --layout harness/review/layout.json --calibrate-first
+
+      - name: What this device produced
+        if: always()
+        run: |
+          echo "=== API ${{ matrix.api }} ==="
+          cat results/${{ matrix.api }}/summary.txt 2>/dev/null || true
+          ls -l results/${{ matrix.api }} | head -20
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: review-api-${{ matrix.api }}
+          path: results/${{ matrix.api }}
+          if-no-files-found: warn
+
+  report:
+    needs: review
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: The report tool, from the reviewed ref
+        uses: actions/checkout@v4
+        with:
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          ref: ${{ inputs.ref }}
+          sparse-checkout: review
+          path: harness
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: review-api-*
+          path: results
+
+      - name: The one report
+        run: |
+          ls -R results | head -60
+          python3 harness/review/report.py results | tee report.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review-report
+          path: report.md

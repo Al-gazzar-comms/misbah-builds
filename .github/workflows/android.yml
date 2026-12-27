@@ -24,6 +24,7 @@ on:
       - 'batch.py'
       - 'storage-relay/**'
       - '.github/workflows/storage.yml'
+      - '.github/workflows/review.yml'
   workflow_dispatch:
 
 jobs:
