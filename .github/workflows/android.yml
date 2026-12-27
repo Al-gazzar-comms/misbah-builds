@@ -282,3 +282,47 @@ jobs:
           CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
           CARGO_BUILD_JOBS: 2
         run: cargo test -p photocraft-android --lib arabic
+
+  canvas-tests:
+    # The canvas draw path had no coverage anywhere. The emulator cannot reach it: every
+    # emulator we own reports a software adapter, so the GPU compositor is never built there,
+    # and the only device that ever runs it is a real phone. These are the GPU tests in
+    # crates/ui-egui that need an adapter and were never run by any workflow.
+    # Its own job with continue-on-error, so a red canvas test is a signal and never holds the APK.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The source lives in the private repository; this one holds the workflow only.
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+      - name: Rust 1.100.0
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+      - name: Interface catalogs at the pinned revision
+        run: |
+          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: ". -> target"
+      - name: A software adapter for the GPU tests
+        # wgpu needs something to open. A headless Vulkan device (lavapipe) is enough for the
+        # canvas tests, which render to textures and read them back rather than to a window.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
+          vulkaninfo --summary || true
+      - name: The canvas and its GPU compositor
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+          CARGO_BUILD_JOBS: 2
+          WGPU_BACKEND: vulkan
+        run: cargo test -p photocraft-ui-egui --lib canvas -- --nocapture
