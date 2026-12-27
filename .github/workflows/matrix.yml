@@ -32,7 +32,7 @@ jobs:
           # emulator, so the walk renders the same source for the emulator's ABI. This was pinned
           # to the 4.3.1 commit and stayed there while main moved: every walk since has been
           # photographing old code, which is why fixes looked like they had not landed.
-          ref: 8a761709c04c688bcf73aa961be6b0f6b1e5cb2c
+          ref: qa/audit
 
       - name: Rust 1.100.0 with the emulator target
         run: |
@@ -50,9 +50,9 @@ jobs:
           mkdir -p .cargo
           cat > .cargo/config.toml <<EOF
           [target.x86_64-linux-android]
-          linker = "$NDK/x86_64-linux-android24-clang"
+          linker = "$NDK/x86_64-linux-android21-clang"
           [env]
-          CC_x86_64_linux_android = "$NDK/x86_64-linux-android24-clang"
+          CC_x86_64_linux_android = "$NDK/x86_64-linux-android21-clang"
           AR_x86_64_linux_android = "$NDK/llvm-ar"
           EOF
 
@@ -105,6 +105,7 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_PROFILE_DEV_INCREMENTAL: "false"
           RUSTFLAGS: "-C debuginfo=0"
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
           # This build is the instrument, not the product: debuggable so the intent extra that
           # opens the New Document window is honoured and run-as can read the app's files. The APK

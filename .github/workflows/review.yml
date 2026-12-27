@@ -60,9 +60,9 @@ jobs:
           mkdir -p .cargo
           cat > .cargo/config.toml <<EOF
           [target.x86_64-linux-android]
-          linker = "$NDK/x86_64-linux-android24-clang"
+          linker = "$NDK/x86_64-linux-android21-clang"
           [env]
-          CC_x86_64_linux_android = "$NDK/x86_64-linux-android24-clang"
+          CC_x86_64_linux_android = "$NDK/x86_64-linux-android21-clang"
           AR_x86_64_linux_android = "$NDK/llvm-ar"
           EOF
 
@@ -107,6 +107,7 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_PROFILE_DEV_INCREMENTAL: "false"
           RUSTFLAGS: "-C debuginfo=0"
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
           sed -i 's|<application|<application android:debuggable="true"|' android/AndroidManifest.xml
           cargo build -p photocraft-android --target x86_64-linux-android
