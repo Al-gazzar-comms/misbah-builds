@@ -32,6 +32,9 @@ on:
       ref:
         description: 'source ref to build and to read review/ from'
         default: 'qa/audit'
+      corpus:
+        description: 'yes to run the PSD corpus job'
+        default: 'no'
 
 jobs:
   build:
@@ -214,3 +217,48 @@ jobs:
         with:
           name: review-report
           path: report.md
+
+  # The PSD corpus: a host build of the engine that opens real Photoshop files and
+  # reports which ones round-trip and what the importer says it skipped. No emulator
+  # and no Android SDK, so it never waits on the device jobs and never blocks them.
+  psd-corpus:
+    if: inputs.corpus == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          ref: ${{ inputs.ref }}
+
+      - name: Rust 1.100.0, host target
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+
+      - name: Fetch the PSD corpus and run its tests
+        # --psd fetches only the Photoshop corpus (pinned commit, sha256 checked).
+        # The log is the evidence: it is uploaded even when the tests fail.
+        run: |
+          set -o pipefail
+          cargo xtask test-corpus --psd 2>&1 | tee corpus.log
+
+      - name: What the corpus covered
+        if: always()
+        run: |
+          echo "=== corpus files ==="
+          find corpus -type f | wc -l || true
+          echo "=== tests that ran ==="
+          grep -cE '^test .* \.\.\. ok$' corpus.log || true
+          echo "=== tests that failed ==="
+          grep -E '^test .* \.\.\. FAILED$' corpus.log | head -50 || true
+          echo "=== what the importer said it skipped ==="
+          grep -iE 'unsupported|ignored|skipped|dropped|not supported' corpus.log | head -80 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: psd-corpus-log
+          path: corpus.log
+          if-no-files-found: warn
