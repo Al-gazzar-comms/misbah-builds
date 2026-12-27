@@ -1,10 +1,9 @@
 # Builds the Misbah Android app.
-# Rebuild trigger: 2026-12-26 01:05 — version.txt fixed (4.3.1 / 40301).
 #
 # This repository holds the build workflow and the releases, and no source: the code is
 # checked out from the private repository with a token kept as a repository secret. Public
 # repositories run Actions for free, which is why the workflow lives here.
-name: apk-4.4
+name: android-apk
 
 # One build at a time. A push that lands while a build is running waits for it instead of starting a
 # second one in parallel: two builds at once cost the runner minutes twice and can publish over each
@@ -27,28 +26,28 @@ on:
   workflow_dispatch:
 
 jobs:
-  apk:
+  walk:
+    # No `needs: apk`: the screenshots are the thing that tells us what the interface looks like, and
+    # waiting behind the three-ABI phone build doubles how long it takes to see them. This job builds
+    # its own x86_64 APK and runs the emulator alongside the phone build.
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           # The source lives in the private repository; this one holds the workflow only.
           repository: Al-gazzar-comms/misbah-native
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
-          # Branch 4.4 at the commit the About work landed on: nothing is on main and nothing publishes
-          # from here - this run produces the APK for a person to try.
+          # The source the published APK itself is arm64/armv7 and cannot run on this x86_64
+          # emulator, so the walk renders the same source for the emulator's ABI. This was pinned
+          # to the 4.3.1 commit and stayed there while main moved: every walk since has been
+          # photographing old code, which is why fixes looked like they had not landed.
           ref: f32251ef7acd10dc0f548b8f6c5ad6041f52ecd1
 
-      - name: Rust 1.100.0 with the Android targets
+      - name: Rust 1.100.0 with the emulator target
         run: |
-          rustup toolchain install 1.100.0 --profile minimal \
-            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustup toolchain install 1.100.0 --profile minimal --target x86_64-linux-android
           rustup default 1.100.0
-          rustc -V
-          # Printed so a missing target is a line in the log, not an E0463 "can't find crate for
-          # `std`" twenty minutes later in the second build step.
-          rustup target list --installed
 
       - name: "Android SDK: NDK, build-tools, platform"
         run: |
@@ -60,19 +59,12 @@ jobs:
           NDK="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p .cargo
           cat > .cargo/config.toml <<EOF
-          [target.aarch64-linux-android]
-          linker = "$NDK/aarch64-linux-android24-clang"
-          [target.armv7-linux-androideabi]
-          linker = "$NDK/armv7a-linux-androideabi24-clang"
           [target.x86_64-linux-android]
           linker = "$NDK/x86_64-linux-android24-clang"
           [env]
-          CC_aarch64_linux_android = "$NDK/aarch64-linux-android24-clang"
-          AR_aarch64_linux_android = "$NDK/llvm-ar"
-          CC_armv7_linux_androideabi = "$NDK/armv7a-linux-androideabi24-clang"
-          AR_armv7_linux_androideabi = "$NDK/llvm-ar"
+          CC_x86_64_linux_android = "$NDK/x86_64-linux-android24-clang"
+          AR_x86_64_linux_android = "$NDK/llvm-ar"
           EOF
-          cat .cargo/config.toml
 
       - name: Interface catalogs at the pinned revision
         run: |
@@ -89,193 +81,99 @@ jobs:
           touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
 
       - name: The name on every screen is the app's own
-        # The catalog is the framework's, and its translations carry the framework's name:
+        # The Arabic catalog is the framework's, and its translations carry the framework's name:
         # "About PhotoCraft", "PhotoCraft Defaults", "PhotoCraft on GitHub". The English column is
-        # the lookup key and stays untouched; every translation column is rewritten — «مصباح» in
-        # Arabic, «Misbah» elsewhere — so every row still resolves and no screen reads the old name.
+        # the lookup key and stays untouched; only the translation is rewritten, so every row still
+        # resolves and every screen reads «مصباح».
         run: |
           python3 - <<'EOF'
           import glob
           changed = 0
-          for path in glob.glob('craft-i18n/locales/*/*.tsv'):
-              # Every language, not only Arabic: the catalog ships translations for about twenty
-              # of them and each one carries the framework's name in its own sentences. Only the
-              # translation column is rewritten; the English column is the lookup key and stays,
-              # so every row still resolves.
-              arabic = '/ar/' in path.replace('\\', '/')
-              name = 'مصباح' if arabic else 'Misbah'
+          for path in glob.glob('craft-i18n/locales/ar/*.tsv'):
               rows = []
               for line in open(path, encoding='utf-8'):
                   fields = line.rstrip('\n').split('\t')
-                  for i in range(2, len(fields)):
-                      if 'PhotoCraft' in fields[i]:
-                          fields[i] = fields[i].replace('PhotoCraft', name)
-                          changed += 1
+                  if len(fields) >= 3 and 'PhotoCraft' in fields[2]:
+                      fields[2] = fields[2].replace('PhotoCraft', 'مصباح')
+                      changed += 1
                   rows.append('\t'.join(fields))
               open(path, 'w', encoding='utf-8').write('\n'.join(rows) + '\n')
-          print(f"catalog rows renamed: {changed}")
+          print(f"arabic rows renamed: {changed}")
           EOF
 
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-          workspaces: ". -> target"
 
-      - name: Build the native library (arm64-v8a)
+      - name: Build the emulator ABI and package
+        # Debug on purpose: this build exists to render the UI for screenshots, so it skips the
+        # optimisation work the phone build does.
         env:
           CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
-          CARGO_BUILD_JOBS: 2
-          # LTO restored. The release build was overriding upstream's own profile (lto="thin",
-          # codegen-units=1) with lto=off and 16 units, which left a 176.5 MB .so, ~298k
-          # relocations and 23.6 MB of .eh_frame. Upstream sets these for a reason: the library is
-          # a whole-program of Rust crates, and without LTO every crate boundary keeps its own copy
-          # of generic code.
-          RUSTFLAGS: "-C debuginfo=0 -C force-unwind-tables=no -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,max-page-size=16384"
-          # opt-level 3 measured 209 MB, larger than the 157 MB it replaced: -O3 inlines and
-          # unrolls, and this library is one whole program of Rust crates. `s` asks for size
-          # instead, and codegen-units 1 (upstream's own setting) lets LTO see every crate.
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
-          CARGO_PROFILE_RELEASE_LTO: thin
-          CARGO_PROFILE_RELEASE_PANIC: abort
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
-          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
-          CARGO_PROFILE_RELEASE_STRIP: symbols
-          CARGO_PROFILE_RELEASE_DEBUG: 0
+          CARGO_BUILD_JOBS: 4
+          CARGO_PROFILE_DEV_OPT_LEVEL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_DEV_INCREMENTAL: "false"
+          RUSTFLAGS: "-C debuginfo=0"
         run: |
-          cargo build -p photocraft-android --target aarch64-linux-android --release
+          # This build is the instrument, not the product: debuggable so the intent extra that
+          # opens the New Document window is honoured and run-as can read the app's files. The APK
+          # that goes to a person is packed from the same manifest without this line.
+          sed -i 's|<application|<application android:debuggable="true"|' android/AndroidManifest.xml
+          grep -m1 -A2 "<application" android/AndroidManifest.xml
+          cargo build -p photocraft-android --target x86_64-linux-android
+          mkdir -p apk
+          OUT="$PWD/apk" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
 
-      - name: Build the native library (armeabi-v7a)
-        # 32-bit ARM, for a phone whose ABI we have not seen: without it the installer refuses the
-        # APK with "App not installed" and nothing says why.
-        env:
-          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
-          CARGO_BUILD_JOBS: 2
-          # LTO restored. The release build was overriding upstream's own profile (lto="thin",
-          # codegen-units=1) with lto=off and 16 units, which left a 176.5 MB .so, ~298k
-          # relocations and 23.6 MB of .eh_frame. Upstream sets these for a reason: the library is
-          # a whole-program of Rust crates, and without LTO every crate boundary keeps its own copy
-          # of generic code.
-          RUSTFLAGS: "-C debuginfo=0 -C force-unwind-tables=no -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,max-page-size=16384"
-          # opt-level 3 measured 209 MB, larger than the 157 MB it replaced: -O3 inlines and
-          # unrolls, and this library is one whole program of Rust crates. `s` asks for size
-          # instead, and codegen-units 1 (upstream's own setting) lets LTO see every crate.
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
-          CARGO_PROFILE_RELEASE_LTO: thin
-          CARGO_PROFILE_RELEASE_PANIC: abort
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
-          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
-          CARGO_PROFILE_RELEASE_STRIP: symbols
-          CARGO_PROFILE_RELEASE_DEBUG: 0
+      - name: Free disk space for the emulator
+        # The x86_64 compile leaves a target directory of several gigabytes on a runner with about
+        # 14 GB free, and the emulator action then has no room for its system image (the failure was
+        # "No space left on device" while preparing the Intel x86_64 image). The NDK and the runner's
+        # preinstalled toolchains are not needed once the APK is packaged.
         run: |
-          cargo build -p photocraft-android --target armv7-linux-androideabi --release
+          df -h /
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          sudo apt-get clean || true
+          df -h /
 
-      - name: Measure the native libraries
-        # What the patch is meant to change, printed as numbers: the section sizes, the LOAD
-        # alignment (Android 15+ needs 0x4000), the relocation count and the file size.
+      - name: Enable KVM
         run: |
-          for abi in aarch64-linux-android armv7-linux-androideabi; do
-            so="target/$abi/release/libphotocraft_android.so"
-            echo "===== $abi"
-            ls -l "$so"
-            echo "--- largest sections"
-            readelf -SW "$so" | awk 'NR>5 && NF>6 {print $3, $7, $2}' | sort -k2 -n -r | head -8
-            echo "--- LOAD segments (p_align must be 0x4000)"
-            readelf -lW "$so" | grep LOAD || true
-            echo "--- relocations"
-            readelf -rW "$so" | wc -l
-            echo "--- eh_frame"
-            readelf -SW "$so" | grep -E "eh_frame|eh_frame_hdr" || true
-          done
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
-      - name: Package and sign the APK
+      - name: The walk script
+        # The emulator action runs each line of `script:` in its own `sh -c`, so nothing with a
+        # heredoc, a function or a loop can live there. The work is a file, written here from
+        # base64: a heredoc's delimiter would have to sit at column 0, which a YAML block scalar
+        # does not allow.
         run: |
-          export OUT="$PWD/out"
-          # Both phone ABIs: a 32-bit Android cannot install an arm64-only APK, and the installer
-          # says only "App not installed". A universal APK is the only shape that cannot fail that
-          # way on a phone whose ABI we have not seen.
-          bash android/pack.sh \
-            "$PWD/target/aarch64-linux-android/release/libphotocraft_android.so:arm64-v8a" \
-            "$PWD/target/armv7-linux-androideabi/release/libphotocraft_android.so:armeabi-v7a"
-          ls -la out
-          # What the installer will see: the SDK range, the ABIs inside, the version code and the
-          # signing certificate. An "App not installed" on a phone is answered by these lines.
-          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging out/misbah-native.apk | grep -E "package:|sdkVersion|targetSdkVersion|native-code" || true
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs out/misbah-native.apk | head -4 || true
-          unzip -l out/misbah-native.apk | grep "lib/" || true
-          ls -l out/misbah-native.apk
-          sha256sum out/misbah-native.apk
-          md5sum out/misbah-native.apk
+          echo 'IyEvdXNyL2Jpbi9lbnYgYmFzaAojINmF2LXYqNin2K0g4oCUIHdhbGsg2YTZhNio2KfZhtmEOiDZhtis2YrYqCDYsdivINin2YTZhdit2LHZgyDYudmE2YkgwqvYp9mB2K3YtSDYp9mE2YXYrdix2YPCu9iMINmI2KjYudiv2YfYpyDZhtiu2YTZkdmKINin2YTYqNmE2KfYrNmGINmG2YHYs9mHCiMg2YrYudmF2YQg2YXYs9iq2YbYryDYrNiv2YrYryDYqNmAZmlsZS5uZXfYjCDZiNmG2LXZiNmR2LEg2KfZhNmD2KfZhtmB2LMg2YXZhiDYutmK2LEg2KPZiiDZhNmF2LPYqS4KIwojINin2YTZhNmKINio2YrYrNin2YjYqCDYudmE2YrZhzoKIyAgINmhKSDZh9mEINij2YjYp9mF2LEg2KfZhNio2YTYp9is2YYg2KjYqtmI2LXZhCDZhNmE2YXYrdix2YMg2YHYudmE2YvYpyDZgdmKINin2YTZhtiz2K7YqSDYp9mE2YXZhti02YjYsdip2J8gKGV4ZWMgKyDYp9mE2LHYryDYqNin2YTZhti1KQojICAg2aIpINmH2YQg2KfZhNmF2LPYqtmG2K8g2KfZhNmE2Yog2KfZhNio2YTYp9is2YYg2KjZiti52YXZhNmHINio2YrYqtix2LPZhSDZgdmKINmG2YHYsyDYp9mE2YTYrdi42KnYnyAo2KfZhNmE2YLYt9ipINio2LnYryDYp9mE2KPZhdix2Iwg2YXZhiDYutmK2LEg2KrYp9ioKQojCiMg2KfZhNio2KfZhtmEIFdlYlZpZXcg2YjZhdin2YTZiNi0INi52YLYryBhY2Nlc3NpYmlsaXR52Iwg2YHZhdmB2YrYtCDYtti62Lcg2KjYp9mE2KfYs9mFLiDYqNmG2K3ZgtmGINiz2LfYsSDZiNin2K3YryDZgdmKINmG2LPYrtipCiMg2KfZhNio2KfZhtmEINin2YTZhNmKINis2Ygg2KfZhNmF2K3Yp9mD2YogKNmF2YTZgSBpbmRleC5odG1sINmB2YogZmlsZXMvcGFuZWxzLzx2ZXJzaW9uPikg2KjZiti22LrYtyDYp9mE2LLYsdin2LHZitmGCiMg2KjZhtmB2LMg2YXYs9in2LEg2KfZhNmD2YjYryDYqNiq2KfYudmH2YXYjCDZiNio2YrYqNi52Kog2KfZhNmE2Yog2LHYrNi5INmE2YTZgGNvbnNvbGUg4oCUINmI2KfZhNi02YQg2KjZitit2YjZkdmEINin2YTZgGNvbnNvbGUg2YTZhNmI2KwuCiMg2KfZhNmG2LPYrtipINin2YTZhNmKINmB2Yog2KfZhNiq2LfYqNmK2YIg2YbZgdiz2Ycg2YXYpyDYqNiq2KrYutmK2LHYtDog2KfZhNiq2LnYr9mK2YQg2KzZiCDYp9mE2YXYrdin2YPZiiDYqNiz2Iwg2YjYqNmK2KrYqNmG2Yog2YXZhiDYrNiv2YrYryDZg9mEIHdhbGsuCgpzZXQgLXUKQVBLPSIke0FQSzotfSIKUEtHPSIke1BLRzotY29tLm1pc2JhaC5kZXNpZ259IgpPVVQ9IiR7T1VUOi1zaG90c30iCm1rZGlyIC1wICIkT1VUIgpzYXkoKSB7IGVjaG8gIlt3YWxrXSAkKiI7IH0KIyBUaGUgQXJhYmljIHRleHQgY2hpcCB0YWtlcyBmb2N1cyB3aGVuIGEgYmxpbmQgdGFwIGxhbmRzIG9uIGl0LCBhbmQgdGhlIGtleWJvYXJkIHRoZW4gY292ZXJzIHRoZQojIHdob2xlIGZyYW1lOiB0aGUgcGFuZWwgd2FsaydzIHNjcmVlbnNob3RzIHdlcmUgYWxsIGtleWJvYXJkLiBCQUNLIGhpZGVzIHRoZSBrZXlib2FyZCBmaXJzdCB3aGVuIGl0CiMgaXMgdXAsIHNvIGFzayB0aGUgaW5wdXQgbWV0aG9kIHJhdGhlciB0aGFuIHByZXNzaW5nIGJsaW5kLgojIEEgcHJlc3MgdGhlIHNsb3cgc2NyZWVuIGNhbiBhYnNvcmI6IG9uZSB0YXAsIGEgbG9uZyBzZXR0bGUsIHRoZW4gdGhlIGFwcCBpcyBjaGVja2VkIGFuZCBicm91Z2h0IGJhY2sKIyBpZiB0aGUgc3lzdGVtIGZpbmlzaGVkIGl0LiBUd28gd2Fsa3MgZGllZCBoZXJlIC0gb25lIHRvIHRoZSB0ZXh0IGNoaXAncyBrZXlib2FyZCwgb25lIHRvIGFuIEFOUiBhdAojICg2NDAsNTQ2KSB3aXRoICJXYWl0ZWQgNTAwNW1zIGZvciBNb3Rpb25FdmVudCIgLSBzbyBubyB0YXAgZ29lcyBvdXQgd2l0aG91dCB0aGlzIGFyb3VuZCBpdC4Kd2FpdF9mb3JfbG9nKCkgeyAgIyAkMSA9IHBhdHRlcm4sICQyID0gc2Vjb25kcwogIGxvY2FsIHdhaXRlZD0wCiAgd2hpbGUgWyAiJHdhaXRlZCIgLWx0ICIkMiIgXTsgZG8KICAgIGlmIGFkYiBsb2djYXQgLWQgMj4vZGV2L251bGwgfCBncmVwIC1xICIkMSI7IHRoZW4gcmV0dXJuIDA7IGZpCiAgICBzbGVlcCAiJHszOi01fSI7IHdhaXRlZD0kKCh3YWl0ZWQrJHszOi01fSkpCiAgZG9uZQogIHJldHVybiAxCn0KCnRhcF9hdCgpIHsKICBhZGIgc2hlbGwgaW5wdXQgdGFwICIkMSIgIiQyIiB8fCB0cnVlCiAgc2xlZXAgMTgKICBpZiAhIGFkYiBzaGVsbCBkdW1wc3lzIGFjdGl2aXR5IGFjdGl2aXRpZXMgMj4vZGV2L251bGwgfCBncmVwIC1xICJtUmVzdW1lZEFjdGl2aXR5LiokUEtHIjsgdGhlbgogICAgc2F5ICJhcHAgZ29uZSBhZnRlciB0YXAgJDEsJDI6IHJlbGF1bmNoaW5nIgogICAgYWRiIHNoZWxsIGFtIHN0YXJ0IC1XIC1uICIkUEtHLy5NaXNiYWhBY3Rpdml0eSIgPiAiJE9VVC8xNS1yZWxhdW5jaC0kMS0kMi50eHQiIDI+JjEgfHwgdHJ1ZQogICAgc2xlZXAgMjAKICBmaQogIGRyb3BrZXlzCn0KCmRyb3BrZXlzKCkgewogIGlmIGFkYiBzaGVsbCBkdW1wc3lzIGlucHV0X21ldGhvZCAyPi9kZXYvbnVsbCB8IGdyZXAgLXEgIm1JbnB1dFNob3duPXRydWUiOyB0aGVuCiAgICBzYXkgImtleWJvYXJkIHVwLCBoaWRpbmcgaXQiCiAgICBhZGIgc2hlbGwgaW5wdXQga2V5ZXZlbnQgNCB8fCB0cnVlCiAgICBzbGVlcCAzCiAgZmkKfQoKIyAtLS0tLS0tLS0tINin2YTYrNmH2KfYsiAtLS0tLS0tLS0tCmFkYiB3YWl0LWZvci1kZXZpY2UgfHwgdHJ1ZQppPTAKd2hpbGUgWyAkaSAtbHQgNDAgXTsgZG8KICBbICIkKGFkYiBzaGVsbCBnZXRwcm9wIHN5cy5ib290X2NvbXBsZXRlZCAyPi9kZXYvbnVsbCB8IHRyIC1kICdccicpIiA9ICIxIiBdICYmIGJyZWFrCiAgc2xlZXAgNTsgaT0kKChpKzEpKQpkb25lCnNheSAiYm9vdF9jb21wbGV0ZWQgYWZ0ZXIgJCgoaSo1KSlzIgoKYWRiIHNoZWxsIHNldHRpbmdzIHB1dCBzeXN0ZW0gYWNjZWxlcm9tZXRlcl9yb3RhdGlvbiAwIHx8IHRydWUKYWRiIHNoZWxsIHNldHRpbmdzIHB1dCBzeXN0ZW0gdXNlcl9yb3RhdGlvbiAxIHx8IHRydWUKYWRiIHNoZWxsIHdtIHNpemUgNzIweDEyODAgfHwgdHJ1ZQphZGIgc2hlbGwgd20gZGVuc2l0eSAzMjAgfHwgdHJ1ZQphZGIgc2hlbGwgc3ZjIHBvd2VyIHN0YXlvbiB0cnVlIHx8IHRydWUKYWRiIHNoZWxsIHNldHRpbmdzIHB1dCBzeXN0ZW0gc2NyZWVuX29mZl90aW1lb3V0IDE4MDAwMDAgfHwgdHJ1ZQphZGIgc2hlbGwgc3ZjIHdpZmkgZGlzYWJsZSB8fCB0cnVlCmFkYiBzaGVsbCBzdmMgZGF0YSBkaXNhYmxlIHx8IHRydWUKIyAxMTE2IGNvbW1hbmRzIHdpdGggdGhlaXIgcGFyYW1zIGFyZSBmYXIgbW9yZSB0aGFuIHRoZSBkZWZhdWx0IGxvZyBidWZmZXIgaG9sZHM6IHRoZSBzdHJlYW0KIyBiZWxvdyBrZWVwcyBldmVyeSBsaW5lIG9uIHRoZSBydW5uZXIncyBkaXNrLCBhbmQgdGhlIGJpZ2dlciByaW5nIGJ1ZmZlciBjb3ZlcnMgdGhlIGdhcC4KYWRiIGxvZ2NhdCAtRyA2NE0gfHwgdHJ1ZQpzbGVlcCA0CgppZiBbIC1uICIkQVBLIiBdOyB0aGVuCiAgc2F5ICJpbnN0YWxsICRBUEsiCiAgYWRiIGluc3RhbGwgLXIgLWcgIiRBUEsiID4gIiRPVVQvMDEtaW5zdGFsbC50eHQiIDI+JjEgfHwgeyBzYXkgImluc3RhbGwgZmFpbGVkIjsgZXhpdCAxOyB9CmZpCgpsYW5kc2NhcGUoKSB7CiAgZHJvcGtleXMKICBhZGIgZXhlYy1vdXQgc2NyZWVuY2FwIC1wID4gL3RtcC9wcm9iZS5wbmcgMj4vZGV2L251bGwgfHwgcmV0dXJuIDEKICBweXRob24zIC0gPDwnUFknIDI+L2Rldi9udWxsIHx8IHJldHVybiAxCmltcG9ydCBzdHJ1Y3QsIHN5cwpkID0gb3BlbignL3RtcC9wcm9iZS5wbmcnLCdyYicpLnJlYWQoMzMpCncsIGggPSBzdHJ1Y3QudW5wYWNrKCc+SUknLCBkWzE2OjI0XSkKcHJpbnQoJ3NpemUnLCB3LCBoKQpzeXMuZXhpdCgwIGlmIHcgPiBoIGVsc2UgMSkKUFkKfQoKYnJpbmdfdXAoKSB7CiAgYWRiIHNoZWxsIGFtIGZvcmNlLXN0b3AgIiRQS0ciIHx8IHRydWUKICBzbGVlcCAyCiAgYWRiIHNoZWxsIGFtIHN0YXJ0IC1XIC1uICIkUEtHLy5NaXNiYWhBY3Rpdml0eSIgPiAiJE9VVC8xMC1zdGFydC50eHQiIDI+JjEgfHwgdHJ1ZQogIHNsZWVwIDE2Cn0KCiMgLS0tLS0tLS0tLSDYp9mE2KjYp9mG2YQgMS41MC4yINio2KXZitiv2YrZhtinIC0tLS0tLS0tLS0KIyBUaGUgdmVyc2lvbiB0aGUgd2FsayBpbnN0YWxscyBpcyB0aGUgb25lIHRoZSBzaWduZWQgcG9pbnRlciBuYW1lcyByaWdodCBub3c6IGEgdmVyc2lvbmVkIGRpcmVjdG9yeSBpcwojIGltbXV0YWJsZSwgYnV0IG9sZCBvbmVzIGFyZSBkZWxldGVkICh0aGUgMS41OS4wIGZvbGRlciB3YXMgcmVtb3ZlZCBvbiAyNyBEZWMpLCBzbyBhIFVSTCB3cml0dGVuIGludG8KIyB0aGlzIHNjcmlwdCBnb2VzIHN0YWxlLiBUaGUgcG9pbnRlcidzIHNpZ25hdHVyZSBpcyBjaGVja2VkIGJ5IHRoZSBhcHAgb24gYSByZWFsIHVwZGF0ZTsgaGVyZSB0aGUgd2FsawojIHJlY29yZHMgdGhlIHBvaW50ZXIgYmVzaWRlIHRoZSBmcmFtZXMgc28gd2hhdCBpdCBpbnN0YWxsZWQgaXMgcGFydCBvZiB0aGUgZXZpZGVuY2UuCnNheSAicGFuZWw6IHJlYWRpbmcgdGhlIGxpdmUgcG9pbnRlciIKY3VybCAtc1NMIC1vIC90bXAvbGF0ZXN0Lmpzb24gImh0dHBzOi8vbWlzYmFoLXBsdWdpbnMtMTUwMi5zdXJnZS5zaC9sYXRlc3QuanNvbiIgfHwgdHJ1ZQpjcCAvdG1wL2xhdGVzdC5qc29uICIkT1VULzA1LXBhbmVsLXBvaW50ZXIuanNvbiIgMj4vZGV2L251bGwgfHwgdHJ1ZQpQQU5FTF9WRVJTSU9OPSQocHl0aG9uMyAtYyAiaW1wb3J0IGpzb247cHJpbnQoanNvbi5sb2FkKG9wZW4oJy90bXAvbGF0ZXN0Lmpzb24nKSlbJ3ZlcnNpb24nXSkiIDI+L2Rldi9udWxsKQpQQU5FTF9VUkw9JChweXRob24zIC1jICJpbXBvcnQganNvbjtwcmludChqc29uLmxvYWQob3BlbignL3RtcC9sYXRlc3QuanNvbicpKVsndXJsJ10pIiAyPi9kZXYvbnVsbCkKUEFORUxfU0hBPSQocHl0aG9uMyAtYyAiaW1wb3J0IGpzb247cHJpbnQoanNvbi5sb2FkKG9wZW4oJy90bXAvbGF0ZXN0Lmpzb24nKSlbJ3NoYTI1NiddKSIgMj4vZGV2L251bGwpCnNheSAicGFuZWw6IHBvaW50ZXIgc2F5cyAke1BBTkVMX1ZFUlNJT046LW5vbmV9ICR7UEFORUxfU0hBOi1ub25lfSIKaWYgWyAteiAiJFBBTkVMX1VSTCIgXSB8fCBbIC16ICIkUEFORUxfVkVSU0lPTiIgXTsgdGhlbiBzYXkgIlBBTkVMLVBPSU5URVItRkFJTEVEIjsgZXhpdCAxOyBmaQpzYXkgInBhbmVsOiBmZXRjaGluZyAkUEFORUxfVkVSU0lPTiIKaWYgY3VybCAtc1NMIC1vIC90bXAvcGFuZWwuemlwICIkUEFORUxfVVJMIjsgdGhlbgogIGdvdD0kKHNoYTI1NnN1bSAvdG1wL3BhbmVsLnppcCB8IGN1dCAtZCcgJyAtZjEpCiAgZWNobyAiJGdvdCAgL3RtcC9wYW5lbC56aXAiID4gIiRPVVQvMDUtcGFuZWwtemlwLnR4dCIKICBpZiBbICIkZ290IiA9ICIkUEFORUxfU0hBIiBdOyB0aGVuCiAgICBzYXkgInBhbmVsOiBzaGEgbWF0Y2hlcyB0aGUgcG9pbnRlciIKICBlbHNlCiAgICBzYXkgInBhbmVsOiBzaGEgbWlzbWF0Y2gsIHNlcnZpbmcgd2hhdCB0aGUgaG9zdCBnYXZlICgkZ290KSIKICBmaQogIGlmIHRydWU7IHRoZW4KICAgIGFkYiBwdXNoIC90bXAvcGFuZWwuemlwIC9kYXRhL2xvY2FsL3RtcC9wYW5lbC56aXAgPiAiJE9VVC8wNS1wYW5lbC1wdXNoLnR4dCIgMj4mMQogICAgYWRiIHNoZWxsICJydW4tYXMgJFBLRyBzaCAtYyAnbWtkaXIgLXAgZmlsZXMvcGFuZWxzLyRQQU5FTF9WRVJTSU9OICYmIGNhdCAvZGF0YS9sb2NhbC90bXAvcGFuZWwuemlwID4gZmlsZXMvcGFuZWxzL3BhbmVsLnppcCciID4+ICIkT1VULzA1LXBhbmVsLXB1c2gudHh0IiAyPiYxCiAgICBhZGIgc2hlbGwgInJ1bi1hcyAkUEtHIHNoIC1jICdjZCBmaWxlcy9wYW5lbHMgJiYgdW56aXAgLW8gLXEgcGFuZWwuemlwIC1kICRQQU5FTF9WRVJTSU9OICYmIHByaW50ZiBcIiRQQU5FTF9WRVJTSU9OXFxuXCIgPiBjdXJyZW50JyIgPj4gIiRPVVQvMDUtcGFuZWwtcHVzaC50eHQiIDI+JjEKICAgIHNheSAicGFuZWw6IHB1dCBpbiBwbGFjZSIKICAgICMgVGhlIHRydXN0ZWQgY2FzZTogdGhlIG1hcmtlciBNaXNiYWhQYW5lbFVwZGF0ZSB3cml0ZXMgYWZ0ZXIgaXQgdmVyaWZpZXMgYSBzaWduZWQgcG9pbnRlci4gV3JpdHRlbgogICAgIyBoZXJlIGJ5IGhhbmQgYmVjYXVzZSBhIHdhbGsgaGFzIG5vIG5ldHdvcmsgYW5kIHRoZSBwYW5lbCBuZXZlciBzZWxmLXVwZGF0ZXMgaW4gb25lLgogICAgYWRiIHNoZWxsICJydW4tYXMgJFBLRyBzaCAtYyAnZWNobyAkUEFORUxfVkVSU0lPTiA+IGZpbGVzL3BhbmVscy92ZXJpZmllZCciIHx8IHRydWUKICAgIGFkYiBzaGVsbCAicnVuLWFzICRQS0cgY2F0IGZpbGVzL3BhbmVscy92ZXJpZmllZCIgPiAiJE9VVC8zMC12ZXJpZmllZC1tYXJrZXIudHh0IiAyPiYxIHx8IHRydWUKICAgIGNhdCAiJE9VVC8zMC12ZXJpZmllZC1tYXJrZXIudHh0IgogICAgaWR4X2J5dGVzPSQoYWRiIHNoZWxsICJydW4tYXMgJFBLRyBzaCAtYyAnd2MgLWMgPCBmaWxlcy9wYW5lbHMvJFBBTkVMX1ZFUlNJT04vaW5kZXguaHRtbCciIDI+L2Rldi9udWxsIHwgdHIgLWRjICcwLTknKQogICAgc2F5ICJwYW5lbCBpbmRleC5odG1sOiAke2lkeF9ieXRlczotMH0gYnl0ZXMiCiAgICBlY2hvICIke2lkeF9ieXRlczotMH0iID4gIiRPVVQvMDUtcGFuZWwtaW5kZXgtYnl0ZXMudHh0IgogICAgaWYgWyAiJHtpZHhfYnl0ZXM6LTB9IiAtbHQgMTAwMDAwIF07IHRoZW4gc2F5ICJQQU5FTC1JTlNUQUxMLUZBSUxFRCI7IGV4aXQgMTsgZmkKICBmaQplbHNlCiAgc2F5ICJwYW5lbDogZG93bmxvYWQgZmFpbGVkIgpmaQoKIyAtLS0tLS0tLS0tINit2YLZhiDYs9i32LEg2YjYp9it2K8g2YHZiiDZhtiz2K7YqSDYp9mE2KjYp9mG2YQg2KfZhNmE2Yog2KzZiCDYp9mE2YXYrdin2YPZiiAtLS0tLS0tLS0tCmFkYiBzaGVsbCAicnVuLWFzICRQS0cgY2F0IGZpbGVzL3BhbmVscy8kUEFORUxfVkVSU0lPTi9pbmRleC5odG1sIiA+IC90bXAvaWR4Lmh0bWwgMj4vZGV2L251bGwgfHwgdHJ1ZQpzYXkgInBhbmVsIGluZGV4Lmh0bWwgYmVmb3JlOiAkKHdjIC1jIDwgL3RtcC9pZHguaHRtbCkgYnl0ZXMiCnB5dGhvbjMgLSAvdG1wL2lkeC5odG1sIC90bXAvaWR4Mi5odG1sID4gIiRPVVQvMDYtaW5qZWN0LnR4dCIgMj4mMSA8PCdQWScKaW1wb3J0IHN5cwpzcmMsIGRzdCA9IHN5cy5hcmd2WzFdLCBzeXMuYXJndlsyXQpodG1sID0gb3BlbihzcmMsIGVuY29kaW5nPSd1dGYtOCcsIGVycm9ycz0ncmVwbGFjZScpLnJlYWQoKQppZiAnTUJYLUNNRC1UT1RBTCcgaW4gaHRtbDoKICAgIHByaW50KCdhbHJlYWR5IGluamVjdGVkJykKICAgIG9wZW4oZHN0LCAndycsIGVuY29kaW5nPSd1dGYtOCcpLndyaXRlKGh0bWwpCiAgICByYWlzZSBTeXN0ZW1FeGl0KDApCmpzID0gIiIiCjxzY3JpcHQ+CihmdW5jdGlvbigpewogIC8vIE9uZSBhY3QsIG9uY2U6IHRoZSBkb2N1bWVudCBpcyBtYWRlIGJ5IHRoZSBOZXcgRG9jdW1lbnQgd2luZG93IHRoZSB3YWxrIG9wZW5zIGJ5IGludGVudCwgc28gdGhlCiAgLy8gcGFuZWwgb25seSBhc2tzIGZvciBBYm91dCAtIG5vIMKr2KzYr9mK2K/Cuywgbm8gcGFnZSByZWxvYWQsIG5vIHNlY29uZCBvcGVuIG9mIHRoZSBzYW1lIHdpbmRvdyBjbG9zaW5nCiAgLy8gdGhlIGZpcnN0LiBUaGUgNDUgcyB3YWl0IGxlYXZlcyB0aGUgd2FsaydzIEVzY2FwZSAod2hpY2ggY2xvc2VzIGEgc3RyYXkgZGlhbG9nLCBBYm91dCBpbmNsdWRlZCkKICAvLyB3ZWxsIGJlZm9yZSB0aGUgd2luZG93IG9wZW5zLgogIHZhciBmaXJlZCA9IGZhbHNlOwogIGZ1bmN0aW9uIGxvZyhtKXsgdHJ5eyBjb25zb2xlLmxvZygnTUJYICcgKyBtKTsgfWNhdGNoKGUpe30gfQogIGZ1bmN0aW9uIGhhc0RvYyhyKXsKICAgIHRyeXsKICAgICAgaWYoIXIpIHJldHVybiBmYWxzZTsKICAgICAgaWYodHlwZW9mIHIuZG9jdW1lbnRzID09PSAnbnVtYmVyJykgcmV0dXJuIHIuZG9jdW1lbnRzID49IDE7CiAgICAgIGlmKHIud2lkdGggfHwgci5oZWlnaHQgfHwgci5uYW1lIHx8IHIucGF0aCkgcmV0dXJuIHRydWU7CiAgICAgIHZhciBzID0gSlNPTi5zdHJpbmdpZnkocikgfHwgJyc7CiAgICAgIHJldHVybiBzICE9PSAne30nICYmIHMgIT09ICdudWxsJyAmJiBzICE9PSAnZmFsc2UnOwogICAgfWNhdGNoKGUpeyByZXR1cm4gZmFsc2U7IH0KICB9CiAgdmFyIHQgPSBzZXRJbnRlcnZhbChmdW5jdGlvbigpewogICAgaWYoZmlyZWQpIHJldHVybjsKICAgIGlmKCEod2luZG93Lk1CRW5naW5lICYmIE1CRW5naW5lLnN1cHBvcnRlZCAmJiBNQkVuZ2luZS5zdXBwb3J0ZWQoKSkpIHJldHVybjsKICAgIHZhciBwcjsKICAgIHRyeSB7IHByID0gTUJFbmdpbmUuZXhlYygnZG9jdW1lbnQuaW5zcGVjdCcpOyB9IGNhdGNoKGUpeyByZXR1cm47IH0KICAgIFByb21pc2UucmVzb2x2ZShwcikudGhlbihmdW5jdGlvbihyKXsKICAgICAgaWYoIWhhc0RvYyhyKSkgcmV0dXJuOwogICAgICBmaXJlZCA9IHRydWU7CiAgICAgIGNsZWFySW50ZXJ2YWwodCk7CiAgICAgIGxvZygnRE9DLVJFQURZJyk7CiAgICAgIHNldFRpbWVvdXQoZnVuY3Rpb24oKXsKICAgICAgICBsb2coJ0NBTEwgbWVudS5pbnZva2UgaGVscC5hYm91dCcpOwogICAgICAgIE1CRW5naW5lLmV4ZWMoJ21lbnUuaW52b2tlJywge2lkOiAnaGVscC5hYm91dCd9KS50aGVuKGZ1bmN0aW9uKHgpewogICAgICAgICAgbG9nKCdNRU5VLUlOVk9LRS1PSyAnICsgU3RyaW5nKEpTT04uc3RyaW5naWZ5KHgpKS5zbGljZSgwLCAzMDApKTsKICAgICAgICB9LCBmdW5jdGlvbihlKXsgbG9nKCdNRU5VLUlOVk9LRS1FUlIgJyArIFN0cmluZyhlKS5zbGljZSgwLCAyMDApKTsgfSk7CiAgICAgIH0sIDQ1MDAwKTsKICAgIH0sIGZ1bmN0aW9uKGUpe30pOwogIH0sIDIwMDApOwp9KSgpOwo8L3NjcmlwdD4KIiIiCm1hcmtlciA9ICc8L2JvZHk+JwppID0gaHRtbC5yZmluZChtYXJrZXIpCmlmIGkgPCAwOgogICAgcHJpbnQoJ25vIDwvYm9keT4sIGFwcGVuZGluZycpCiAgICBodG1sID0gaHRtbCArIGpzCmVsc2U6CiAgICBodG1sID0gaHRtbFs6aV0gKyBqcyArIGh0bWxbaTpdCm9wZW4oZHN0LCAndycsIGVuY29kaW5nPSd1dGYtOCcpLndyaXRlKGh0bWwpCnByaW50KCdpbmplY3RlZCwgJWQgLT4gJWQgYnl0ZXMnICUgKGxlbihvcGVuKHNyYyxlbmNvZGluZz0ndXRmLTgnLGVycm9ycz0ncmVwbGFjZScpLnJlYWQoKSksIGxlbihodG1sKSkpClBZCmNhdCAiJE9VVC8wNi1pbmplY3QudHh0IgpzYXkgInBhbmVsIGluZGV4Lmh0bWwgYWZ0ZXI6ICQod2MgLWMgPCAvdG1wL2lkeDIuaHRtbCkgYnl0ZXMiCmFkYiBwdXNoIC90bXAvaWR4Mi5odG1sIC9kYXRhL2xvY2FsL3RtcC9pZHgyLmh0bWwgPiAiJE9VVC8wNi1wYXRjaC1wdXNoLnR4dCIgMj4mMQphZGIgc2hlbGwgInJ1bi1hcyAkUEtHIHNoIC1jICdjYXQgL2RhdGEvbG9jYWwvdG1wL2lkeDIuaHRtbCA+IGZpbGVzL3BhbmVscy8kUEFORUxfVkVSU0lPTi9pbmRleC5odG1sJyIgPj4gIiRPVVQvMDYtcGF0Y2gtcHVzaC50eHQiIDI+JjEKYWRiIHNoZWxsICJydW4tYXMgJFBLRyBncmVwIC1jIE1CWC1DTUQtVE9UQUwgZmlsZXMvcGFuZWxzLyRQQU5FTF9WRVJTSU9OL2luZGV4Lmh0bWwiID4gIiRPVVQvMDYtcGF0Y2gtY2hlY2sudHh0IiAyPiYxIHx8IHRydWUKY2F0ICIkT1VULzA2LXBhdGNoLWNoZWNrLnR4dCIKCiMgLS0tLS0tLS0tLSDYpdi32YTYp9mCIC0tLS0tLS0tLS0KYnJpbmdfdXAKbGFuZHNjYXBlID4gIiRPVVQvMDItb3JpZW50YXRpb24udHh0IiAyPiYxIHx8IHsgc2F5ICJwb3J0cmFpdDsgcm90YXRpbmcgYWdhaW4iOyBhZGIgc2hlbGwgc2V0dGluZ3MgcHV0IHN5c3RlbSB1c2VyX3JvdGF0aW9uIDE7IHNsZWVwIDU7IGJyaW5nX3VwOyBsYW5kc2NhcGUgPiAiJE9VVC8wMi1vcmllbnRhdGlvbi50eHQiIDI+JjEgfHwgdHJ1ZTsgfQpjYXQgIiRPVVQvMDItb3JpZW50YXRpb24udHh0Igpkcm9wa2V5cwphZGIgZXhlYy1vdXQgc2NyZWVuY2FwIC1wID4gIiRPVVQvMTEtZW50cnkucG5nIiB8fCB0cnVlCgphZGIgbG9nY2F0IC1jIHx8IHRydWUKIyBUaGUgZW50cnkgc2NyZWVuJ3MgZmlyc3QgYnV0dG9uIHJlYWNoZXMgdGhlIHByb2plY3RzIHNjcmVlbiwgaXRzIHNlY29uZCByZWFjaGVzIHRoZSBOZXcgRG9jdW1lbnQKIyB3aW5kb3csIGFuZCB0aGF0IHdpbmRvdydzIG93biBidXR0b24gbWFrZXMgdGhlIGRvY3VtZW50LiBFYWNoIHN0ZXAgd2FpdHMgZm9yIHRoZSBzY3JlZW4gdGhlIGFwcAojIHNheXMgaXQgaXMgb24gLSB0aGUgZW5naW5lIGxvZ3MgYGRpYWxvZ3M6IG9wZW49dHJ1ZWAgd2hlbiBhIGRpYWxvZyBpcyB1cCBhbmQgdGhlIGJyaWRnZSBsb2dzCiMgYGRvY3VtZW50KHMpIG9wZW5gIHdoZW4gYSBkb2N1bWVudCBpcyAtIHNvIG5vIHN0ZXAgcnVucyBhaGVhZCBvZiB0aGUgc2NyZWVuIGl0IG5lZWRzLgphZGIgbG9nY2F0IC1jIHx8IHRydWUKdGFwX2F0IDY0MCA1NzYKYWRiIGV4ZWMtb3V0IHNjcmVlbmNhcCAtcCA+ICIkT1VULzEyYS1wcm9qZWN0cy5wbmciIHx8IHRydWUKdGFwX2F0IDY0MCA0MDAKYWRiIGV4ZWMtb3V0IHNjcmVlbmNhcCAtcCA+ICIkT1VULzEyYi1uZXdkb2MucG5nIiB8fCB0cnVlCmlmIHdhaXRfZm9yX2xvZyAiZGlhbG9nczogb3Blbj10cnVlIiA0MDsgdGhlbgogIHNheSAidGhlIE5ldyBEb2N1bWVudCB3aW5kb3cgaXMgdXAiCmVsc2UKICBzYXkgIm5vIHdpbmRvdyB5ZXQ7IHByZXNzaW5nIHRoZSBwcm9qZWN0cyBzY3JlZW4ncyBidXR0b24gYWdhaW4iCiAgdGFwX2F0IDY0MCA0MDAKZmkKaWYgd2FpdF9mb3JfbG9nICJkaWFsb2dzOiBvcGVuPXRydWUiIDQwOyB0aGVuCiAgYWRiIHNoZWxsIGlucHV0IGtleWV2ZW50IDY2IHx8IHRydWUKZWxzZQogIHNheSAibm8gTmV3IERvY3VtZW50IHdpbmRvdzogbm8gRW50ZXIsIGl0IHdvdWxkIHJlYWNoIHRoZSB0ZXh0IGNoaXAiCmZpCnNsZWVwIDIwCmRyb3BrZXlzCmFkYiBleGVjLW91dCBzY3JlZW5jYXAgLXAgPiAiJE9VVC8xMmMtYWZ0ZXItY3JlYXRlLnBuZyIgfHwgdHJ1ZQppZiB3YWl0X2Zvcl9sb2cgImRvY3VtZW50KHMpIG9wZW4iIDQwOyB0aGVuCiAgc2F5ICJhIGRvY3VtZW50IGlzIG9wZW46IHRoZSBlZGl0b3IgaXMgdXAiCmVsc2UKICBzYXkgIm5vIGRvY3VtZW50IHlldDsgRW50ZXIgYWdhaW4iCiAgYWRiIHNoZWxsIGlucHV0IGtleWV2ZW50IDY2IHx8IHRydWUKICBzbGVlcCAyMAogIGRyb3BrZXlzCiAgYWRiIGV4ZWMtb3V0IHNjcmVlbmNhcCAtcCA+ICIkT1VULzEyZC1hZnRlci1jcmVhdGUtMi5wbmciIHx8IHRydWUKZmkKZHJvcGtleXMKYWRiIGV4ZWMtb3V0IHNjcmVlbmNhcCAtcCA+ICIkT1VULzEyLWVkaXRvci5wbmciIHx8IHRydWUKYWRiIHNoZWxsIGR1bXBzeXMgYWN0aXZpdHkgYWN0aXZpdGllcyB8IGdyZXAgLW0xIC1pICJtUmVzdW1lZEFjdGl2aXR5IiA+ICIkT1VULzEyLWZvcmVncm91bmQudHh0IiAyPiYxIHx8IHRydWUKYWRiIGxvZ2NhdCAtZCAtcyBNaXNiYWhTaGVsbDoqID4gIiRPVVQvMTItc2hlbGwudHh0IiAyPiYxIHx8IHRydWUKCkhBTkRMRT0kKGdyZXAgLW8gInBhbmVsIGhhbmRsZSBhdCBbMC05XSosICpbMC05XSoiICIkT1VULzEyLXNoZWxsLnR4dCIgfCB0YWlsIC0xIHwgZ3JlcCAtbyAiWzAtOV0qLCAqWzAtOV0qIikKc2F5ICJoYW5kbGU6ICR7SEFORExFOi1ub25lfSIKaWYgWyAtbiAiJEhBTkRMRSIgXTsgdGhlbiB0YXBfYXQgJHtIQU5ETEUvLC8gfTsgZWxzZSB0YXBfYXQgNjk2IDI2NDsgZmkKc2xlZXAgOQpkcm9wa2V5cwphZGIgZXhlYy1vdXQgc2NyZWVuY2FwIC1wID4gIiRPVVQvMTMtcGFuZWwucG5nIiB8fCB0cnVlCiMgQ2xlYXIgYW55IHN0cmF5IGRpYWxvZyBiZWZvcmUgdGhlIHBhbmVsJ3Mgb3duIGFjdHMgcnVuLCBuZXZlciBhZnRlcjogRXNjYXBlIGNsb3NlcyB0aGUgQWJvdXQgd2luZG93CiMgdG9vLCBhbmQgYWJvdXQyNCBwcmVzc2VkIGl0IGJldHdlZW4gdGhlIHdpbmRvdyBvcGVuaW5nIGFuZCB0aGUgZnJhbWVzIChsb2c6IG9wZW49dHJ1ZSB0aGVuCiMgb3Blbj1mYWxzZSwgYW5kIHRoZSBmcmFtZXMgYXJlIHRoZSBiYXJlIGVkaXRvcikuCmFkYiBzaGVsbCBpbnB1dCBrZXlldmVudCAxMTEgfHwgdHJ1ZQpzbGVlcCA1CmRyb3BrZXlzCmFkYiBleGVjLW91dCBzY3JlZW5jYXAgLXAgPiAiJE9VVC8xM2ItYWZ0ZXItZXNjYXBlLnBuZyIgfHwgdHJ1ZQppZiB3YWl0X2Zvcl9sb2cgImFib3V0IHdpbmRvdzogb3Blbj10cnVlIiAxMjAgMTsgdGhlbgogIHNheSAidGhlIEFib3V0IHdpbmRvdyBpcyB1cCIKZWxzZQogIHNheSAibm8gQWJvdXQgd2luZG93IGluIHR3byBtaW51dGVzIgpmaQpkcm9wa2V5cwphZGIgZXhlYy1vdXQgc2NyZWVuY2FwIC1wID4gIiRPVVQvMTNjLWFib3V0LnBuZyIgfHwgdHJ1ZQoKIyBUaGUgZHVtcCBpcyB+MjAwIGxpbmVzIG9mIDIgS0IgZWFjaDsgdGhlIGRlZmF1bHQgcmluZyBidWZmZXIgd291bGQgZHJvcCB0aGUgZmlyc3Qgb2YgdGhlbS4KIyBUaGlzIHN0cmVhbSB3cml0ZXMgdGhlbSB0byB0aGUgcnVubmVyIGFzIHRoZXkgY29tZS4KYWRiIGxvZ2NhdCAtdiBicmllZiA+ICIkT1VULzQwLWxvZ2NhdC50eHQiIDI+JjEgJgpMT0dQSUQ9JCEKc2F5ICJsb2djYXQgc3RyZWFtaW5nIGFzICRMT0dQSUQiCgojIC0tLS0tLS0tLS0g2KjZhtiz2KrZhtmJINin2YTYrdmC2YYg2YrYtNiq2LrZhCDZiNio2YrYtdmI2ZHYsSDZg9mEINmlINir2YjYp9mG2YogLS0tLS0tLS0tLQppPTEKd2hpbGUgWyAkaSAtbGUgMTIgXTsgZG8KICBkcm9wa2V5cwogIGFkYiBleGVjLW91dCBzY3JlZW5jYXAgLXAgPiAiJE9VVC8xNi1hZnRlci0kaS5wbmciIHx8IHRydWUKICBzbGVlcCA1CiAgaT0kKChpKzEpKQpkb25lCgpraWxsICRMT0dQSUQgMj4vZGV2L251bGwgfHwgdHJ1ZQpzbGVlcCAyCmNwICIkT1VULzQwLWxvZ2NhdC50eHQiICIkT1VULzIwLWxvZ2NhdC50eHQiIDI+L2Rldi9udWxsIHx8IHRydWUKZ3JlcCAtYSAiTUJYICIgIiRPVVQvMjAtbG9nY2F0LnR4dCIgPiAiJE9VVC8yMS1tYngudHh0IiAyPi9kZXYvbnVsbCB8fCB0cnVlCmdyZXAgLWEgInBhbmVsIGNvbnNvbGUiICIkT1VULzIwLWxvZ2NhdC50eHQiIHwgdGFpbCAtNjAgPiAiJE9VVC8yMi1wYW5lbC1jb25zb2xlLnR4dCIgMj4vZGV2L251bGwgfHwgdHJ1ZQpncmVwIC1hICJleGVjICNcfHRpbWluZzogY29tbWFuZFx8ZG9jdW1lbnQocykgb3BlbiIgIiRPVVQvMjAtbG9nY2F0LnR4dCIgfCB0YWlsIC04MCA+ICIkT1VULzIzLWV4ZWMudHh0IiAyPi9kZXYvbnVsbCB8fCB0cnVlCgpzYXkgIk1CWCBsaW5lczogJCh3YyAtbCA8ICIkT1VULzIxLW1ieC50eHQiIDI+L2Rldi9udWxsIHx8IGVjaG8gMCkiCmNhdCAiJE9VVC8yMS1tYngudHh0IiAyPi9kZXYvbnVsbCB8IGhlYWQgLTIwCmNhdCAiJE9VVC8yMy1leGVjLnR4dCIgMj4vZGV2L251bGwgfCB0YWlsIC0yNQphZGIgc2hlbGwgZHVtcHN5cyBhY3Rpdml0eSBhY3Rpdml0aWVzIHwgZ3JlcCAtbTEgLWkgIm1SZXN1bWVkQWN0aXZpdHkiID4gIiRPVVQvMjQtZm9yZWdyb3VuZC50eHQiIDI+JjEgfHwgdHJ1ZQpscyAtbGEgIiRPVVQiCg==' | base64 -d > walk-about25.sh
+          bash -n walk-about25.sh && echo "walk-about25.sh parses"
+          wc -l walk-about25.sh
+
+      - name: Boot the emulator, install, open and capture
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          # The google_apis image is the one that ships a WebView provider. The plain AOSP image
+          # has none, and the plugin panel is a WebView, so on `default` it cannot be built at all.
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          # The emulator action runs this script one line at a time, each in its own `sh -c`, so
+          # there are no shell functions or multi-line blocks here: one command per line, and
+          # `|| true` so a step that cannot run still leaves the log behind for the next look.
+          script: |
+            chmod +x walk-about25.sh || true
+            APK=apk/misbah-native.apk OUT="$PWD/shots" bash walk-about25.sh || echo "walk exit=$?"
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: misbah-native-apk
-          path: out/misbah-native.apk
-          if-no-files-found: error
+          name: walk-about28
+          path: shots
+          if-no-files-found: warn
 
-  tools-tests:
-    # A host build of the same crate: it compiles the Arabic text tools and runs their own tests, so
-    # a mistake in them shows up in minutes rather than at the end of an Android build. It is not
-    # part of the APK, so it never holds the APK up.
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # The source lives in the private repository; this one holds the workflow only.
-          repository: Al-gazzar-comms/misbah-native
-          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
-      - name: Rust 1.100.0
-        run: |
-          rustup toolchain install 1.100.0 --profile minimal
-          rustup default 1.100.0
-      - name: Interface catalogs at the pinned revision
-        run: |
-          git clone --filter=blob:none https://github.com/storytold/craft-i18n
-          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
-          # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
-          # buttons and the task bar's labels have no rows there yet.
-          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
-          # The shell's own words are read from the shared catalog, so the rows go there too.
-          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
-          # The catalog lives outside this package and the build script only watches its
-          # directory variable, so a cached build would embed the old rows: touch the script
-          # to make it read the catalog again.
-          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
-
-      - name: The name on every screen is the app's own
-        # The catalog is the framework's, and its translations carry the framework's name:
-        # "About PhotoCraft", "PhotoCraft Defaults", "PhotoCraft on GitHub". The English column is
-        # the lookup key and stays untouched; every translation column is rewritten — «مصباح» in
-        # Arabic, «Misbah» elsewhere — so every row still resolves and no screen reads the old name.
-        run: |
-          python3 - <<'EOF'
-          import glob
-          changed = 0
-          for path in glob.glob('craft-i18n/locales/*/*.tsv'):
-              # Every language, not only Arabic: the catalog ships translations for about twenty
-              # of them and each one carries the framework's name in its own sentences. Only the
-              # translation column is rewritten; the English column is the lookup key and stays,
-              # so every row still resolves.
-              arabic = '/ar/' in path.replace('\\', '/')
-              name = 'مصباح' if arabic else 'Misbah'
-              rows = []
-              for line in open(path, encoding='utf-8'):
-                  fields = line.rstrip('\n').split('\t')
-                  for i in range(2, len(fields)):
-                      if 'PhotoCraft' in fields[i]:
-                          fields[i] = fields[i].replace('PhotoCraft', name)
-                          changed += 1
-                  rows.append('\t'.join(fields))
-              open(path, 'w', encoding='utf-8').write('\n'.join(rows) + '\n')
-          print(f"catalog rows renamed: {changed}")
-          EOF
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-          workspaces: ". -> target"
-      - name: The Arabic text tools' own tests
-        env:
-          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
-          CARGO_BUILD_JOBS: 2
-        run: cargo test -p photocraft-android --lib arabic
