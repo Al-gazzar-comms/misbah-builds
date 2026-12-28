@@ -41,6 +41,9 @@ on:
       panel:
         description: 'full, or stripped to build an APK whose panel cannot load (index.html removed)'
         default: 'full'
+      layout:
+        description: 'the layout the driver drives; layout-discover.json asks for a discovery pass itself'
+        default: 'harness/review/layout.json'
 
 jobs:
   build:
@@ -228,7 +231,8 @@ jobs:
           script: |
             echo "review: measuring apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk as $REVIEW_ARTIFACT"
             test -f "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" || { echo "review: no APK at that path, so this run measures nothing and stops here"; exit 1; }
-            python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --layout harness/review/layout.json --calibrate-first
+            test -f "${{ inputs.layout }}" || { echo "review: no layout at ${{ inputs.layout }}, so this run would drive nothing and stops here"; exit 1; }
+            python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --layout "${{ inputs.layout }}" --calibrate-first
 
       - name: What this device produced
         if: always()
