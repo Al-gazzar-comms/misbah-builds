@@ -208,9 +208,15 @@ jobs:
           arch: x86_64
           ram-size: 2048M
           disable-animations: true
-          wipe-data: true
+          # A data partition big enough for the artifact. The debuggable APK is 146,061,266 bytes,
+          # and API 23 died on 2026-12-28 with "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"
+          # before the app was ever installed, so that whole device measured nothing.
+          disk-size: 4096M
           emulator-boot-timeout: 1800
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          # -wipe-data is the emulator's own flag. It used to be passed as "wipe-data: true",
+          # which this action does not have: the log said "Unexpected input(s) 'wipe-data'", so
+          # no wipe ever happened and the setting only looked like it was in force.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -wipe-data -no-audio -no-boot-anim -camera-back none -camera-front none
           # The emulator action runs this script one line at a time, in a fresh shell per line,
           # so a variable set on one line does not exist on the next: every line below names the
           # APK in full. With a variable, the driver was handed an empty --apk and spent a whole

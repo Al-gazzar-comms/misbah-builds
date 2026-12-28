@@ -1,8 +1,0 @@
-{
-  "version": "1.78.8",
-  "url": "https://misbah-plugins-zips.surge.sh/v1.78.8/misbah-designer-pro-plugin-v1.78.8.zip",
-  "bytes": 5440692,
-  "sha256": "b6765d925fb7bf179501bf1cbfa3572104b4fed1ef35758f64424904fdba8dca",
-  "signature": "416dbe7bf1508d113fac334ab330dd70850c01e10a1bd134c35e3e864b6438e46fe38a40746e8e26606c32199d01892e5b065af903e5cd52adfe9715b23b9701",
-  "note": "Signed by the app's panel key (Ed25519, public half bcac179b4cf2657c10c7bd5abc8a72932da729d75bec79050bb96f159aced5ea). The signed message is version, newline, url, newline, sha256. Not promoted: the root latest.json stays on 1.78.4 until the review cycle is done. index.html carries async/await (ES2017), which the panel's runtime probe covers with its Arabic fallback page."
-}
