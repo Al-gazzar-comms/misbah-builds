@@ -35,6 +35,9 @@ on:
       corpus:
         description: 'yes to run the PSD corpus job'
         default: 'no'
+      artifact:
+        description: 'release or debuggable: which of the two artifacts from this commit the run measures'
+        default: 'release'
 
 jobs:
   build:
@@ -112,10 +115,16 @@ jobs:
           RUSTFLAGS: "-C debuginfo=0"
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          sed -i 's|<application|<application android:debuggable="true"|' android/AndroidManifest.xml
           cargo build -p photocraft-android --target x86_64-linux-android
           mkdir -p apk
+          # Two artifacts from this one commit, and the debuggable flag is the only difference
+          # between them: the release shape first, exactly as a person's APK is packed, then the
+          # debuggable one the driver needs for run-as and for the debug-only intent extras.
           OUT="$PWD/apk" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
+          mv apk/misbah-native.apk apk/misbah-native-release.apk
+          OUT="$PWD/apk-debug" MISBAH_DEBUGGABLE=1 bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
+          cp apk-debug/misbah-native-debug.apk apk/
+          sha256sum apk/*.apk
           ls -l apk/
 
       - uses: actions/upload-artifact@v4
@@ -163,6 +172,9 @@ jobs:
 
       - name: Review on API ${{ matrix.api }}
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # What this run measures, carried into the driver's facts line.
+          REVIEW_ARTIFACT: ${{ inputs.artifact }}
         with:
           api-level: ${{ matrix.api }}
           # API 27 has no google_apis x86_64 image on this runner. The action's
@@ -179,7 +191,11 @@ jobs:
           emulator-boot-timeout: 1800
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
           script: |
-            python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --max-minutes 230 --out results/${{ matrix.api }} --apk apk/misbah-native.apk --layout harness/review/layout.json --calibrate-first
+            # Which artifact this run measures, and it is said in the facts line as well: a debug
+            # run must never be counted as release coverage.
+            APK="apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk"
+            echo "review: measuring $APK as $REVIEW_ARTIFACT"
+            python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --max-minutes 230 --out results/${{ matrix.api }} --apk "$APK" --layout harness/review/layout.json --calibrate-first
 
       - name: What this device produced
         if: always()
