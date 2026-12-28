@@ -1,8 +1,0 @@
-{
-  "version": "1.78.9",
-  "url": "https://misbah-plugins-zips.surge.sh/v1.78.9/misbah-designer-pro-plugin-v1.78.9.zip",
-  "bytes": 5440938,
-  "sha256": "e7de17bb1a296ae3a10cd1e2556e709f788b129b88789bf099981ba88a314942",
-  "signature": "e602049716a2f52c54642096ad7f87baa63d032c23ff780069b41eddacc7cdb09bc70553a39db7550239c215a22391a8f71488626e8d079ab17cd734b1602902",
-  "note": "Signed by the app's panel key (Ed25519, public half bcac179b4cf2657c10c7bd5abc8a72932da729d75bec79050bb96f159aced5ea). The signed message is version, newline, url, newline, sha256: 155 bytes. Carries the fix for defect #26: an ES5 error listener catches the panel's own syntax error on Android 5 and shows the Arabic fallback page instead of a panel that loads and does nothing. The panel itself stays ES6, so on Android 5 the plugin says to update the WebView while the editor keeps working. This is the only pointer that gets promoted; the root latest.json stays on 1.78.4 until the cycle is done."
-}

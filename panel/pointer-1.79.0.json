@@ -1,0 +1,8 @@
+{
+  "version": "1.79.0",
+  "url": "https://misbah-plugins-zips.surge.sh/v1.79.0/misbah-designer-pro-plugin-v1.79.0.zip",
+  "bytes": 5442474,
+  "sha256": "7faa8c88827619f4bea10f3a7a87524b4710fca39ba178175734b06e89c961c4",
+  "signature": "bf8f9bfcb11238ac454e8739ac39714595e139dcf201956fd5eafdd77c96430f1ab55de7d98f02735314e7e785b30126456cf5dbb8da6ecea949658fe677450a",
+  "note": "Signed by the app's panel key (Ed25519, public half bcac179b4cf2657c10c7bd5abc8a72932da729d75bec79050bb96f159aced5ea). The signed message is version, newline, url, newline, sha256. Carries 1.78.9's fix for defect #26 (an ES5 error listener shows the Arabic fallback page on Android 5 instead of a panel that loads and does nothing) plus the identity-lock block: 18 lines appended to the end of any prompt for a design that contains a person, with a switch in the panel. Supersedes 1.78.9 entirely. The root latest.json does not move until the cycle is done."
+}
