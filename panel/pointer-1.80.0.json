@@ -1,0 +1,8 @@
+{
+  "version": "1.80.0",
+  "url": "https://misbah-plugins-zips.surge.sh/v1.80.0/misbah-designer-pro-plugin-v1.80.0.zip",
+  "bytes": 5447136,
+  "sha256": "61efc438d878b6b8ef84834ffadc5449523276bcd4a9e582ef6cee46197af39b",
+  "signature": "101ac4be1f76de73db00c979524284bb7422a6577c9da0fb955ce270881d1156948bc2e5274d6d4b18d97d9bdd9f41596ab14f149811337cf328fab10180fa07",
+  "note": "Signed by the app's panel key (Ed25519, public half bcac179b4cf2657c10c7bd5abc8a72932da729d75bec79050bb96f159aced5ea). The signed message is version, newline, url, newline, sha256. Supersedes 1.79.2 entirely: the add-ons tab is rebuilt for thirteen tools in five sections with search. 93 files, no .aex, .dll, .zxp or .exe in it, so Deep Glow ships nowhere here. Keeps 1.78.9's #26 fallback page and the identity-lock block. The root latest.json stays on 1.78.4 until the cycle is done."
+}
