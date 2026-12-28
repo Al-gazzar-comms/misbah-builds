@@ -1,0 +1,8 @@
+{
+  "version": "1.79.1",
+  "url": "https://misbah-plugins-zips.surge.sh/v1.79.1/misbah-designer-pro-plugin-v1.79.1.zip",
+  "bytes": 5444617,
+  "sha256": "c0c0a0914f0d723f824bcd698a6ab7bb074093a19b733eb1499f8e4f3f50891c",
+  "signature": "8fca69448f19a67cb2f47b5757c511433961dcc2551ba90d504257c9646365481f15603961330b6055cf1c70d5869812f1531ec7660c0c09c26fd6d595272a05",
+  "note": "Signed by the app's panel key (Ed25519, public half bcac179b4cf2657c10c7bd5abc8a72932da729d75bec79050bb96f159aced5ea). The signed message is version, newline, url, newline, sha256. Supersedes 1.79.0 entirely: it adds the الإضافات tab with the two CEP extensions the user sent, hosted with the author's name on them. Deep Glow is not shipped - the zip holds no .aex, .dll or .zxp at all, only a line of text saying that if the user owns a copy they can drop its DLL beside it. Keeps 1.78.9's #26 fallback page and the identity-lock block. The root latest.json stays on 1.78.4 until the cycle is done."
+}
