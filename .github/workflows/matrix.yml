@@ -9,7 +9,9 @@ name: matrix
 # second one in parallel: two builds at once cost the runner minutes twice and can publish over each
 # other.
 concurrency:
-  group: walk-panel4
+  # Its own group, apart from the APK build's: an emulator that will not boot costs this run its
+  # half hour and must never make the build that produces the APK wait behind it.
+  group: probe-matrix
   cancel-in-progress: false
 
 on:
@@ -163,12 +165,24 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
 
+      - name: KVM must be there before an emulator is started
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "no /dev/kvm on this runner: an emulator here would spend its timeout and fail"
+            echo "nothing was measured, and nothing else is affected"
+            exit 1
+          fi
+          ls -l /dev/kvm
+
       - name: The probe script
         run: |
           echo 'IyEvdXNyL2Jpbi9lbnYgYmFzaAojIE9uZSBkZXZpY2UsIG9uZSBhbnN3ZXI6IGRpZCB0aGUgYXBwIGRyYXcsIG9uIHdoYXQgYmFja2VuZCBhbmQgYWRhcHRlciwgaG93IG11Y2ggbWVtb3J5IGlzIGZyZWUsCiMgYW5kIHdoYXQgcmVzb2x1dGlvbiB0aGUgc3VyZmFjZSBhbmQgdGhlIHNjcmVlbiBoYXZlLiBXcml0dGVuIGZvciB0aGUgQVBJIG1hdHJpeC4Kc2V0IC11CkFQSz0iJHtBUEs6LX0iOyBQS0c9IiR7UEtHOi1jb20ubWlzYmFoLmRlc2lnbn0iOyBPVVQ9IiR7T1VUOi1wcm9iZX0iOyBBUEk9IiR7QVBJOi0wfSIKbWtkaXIgLXAgIiRPVVQiCnNheSgpeyBlY2hvICJbcHJvYmUgJEFQSV0gJCoiOyB9CmFkYiB3YWl0LWZvci1kZXZpY2UgfHwgdHJ1ZQppPTA7IHdoaWxlIFsgJGkgLWx0IDQwIF07IGRvIFsgIiQoYWRiIHNoZWxsIGdldHByb3Agc3lzLmJvb3RfY29tcGxldGVkIDI+L2Rldi9udWxsIHwgdHIgLWQgJ1xyJykiID0gIjEiIF0gJiYgYnJlYWs7IHNsZWVwIDU7IGk9JCgoaSsxKSk7IGRvbmUKc2F5ICJib290X2NvbXBsZXRlZCBhZnRlciAkKChpKjUpKXMiCmFkYiBzaGVsbCB3bSBzaXplID4gIiRPVVQvMDEtZGlzcGxheS50eHQiIDI+JjEgfHwgdHJ1ZQphZGIgc2hlbGwgd20gZGVuc2l0eSA+PiAiJE9VVC8wMS1kaXNwbGF5LnR4dCIgMj4mMSB8fCB0cnVlCmFkYiBzaGVsbCBnZXRwcm9wIHJvLmJ1aWxkLnZlcnNpb24uc2RrID4+ICIkT1VULzAxLWRpc3BsYXkudHh0IiAyPiYxIHx8IHRydWUKYWRiIGxvZ2NhdCAtRyA2NE0gfHwgdHJ1ZQphZGIgbG9nY2F0IC1jIHx8IHRydWUKc2F5ICJhYmkgbGlzdDogJChhZGIgc2hlbGwgZ2V0cHJvcCByby5wcm9kdWN0LmNwdS5hYmlsaXN0IDI+L2Rldi9udWxsIHwgdHIgLWQgJ1xyJykiCnNheSAiYXBrOiAke0FQSzotbm9uZX0iCmlmIFsgLW4gIiRBUEsiIF0gJiYgWyAtZiAiJEFQSyIgXTsgdGhlbgogICMgYC1nYCBncmFudHMgZXZlcnkgcnVudGltZSBwZXJtaXNzaW9uIGF0IGluc3RhbGwgdGltZSBhbmQgZG9lcyBub3QgZXhpc3QgYmVmb3JlCiAgIyBBUEkgMjM6IGBwbWAgYW5zd2VycyAiVW5rbm93biBvcHRpb246IC1nIiBhbmQgaW5zdGFsbHMgbm90aGluZy4KICBzZGs9JChhZGIgc2hlbGwgZ2V0cHJvcCByby5idWlsZC52ZXJzaW9uLnNkayAyPi9kZXYvbnVsbCB8IHRyIC1kICdccicpCiAgaWYgWyAiJHtzZGs6LTB9IiAtZ2UgMjMgXSAyPi9kZXYvbnVsbDsgdGhlbiBnZmxhZz0iLWciOyBlbHNlIGdmbGFnPSIiOyBmaQogIGFkYiBpbnN0YWxsIC1yICRnZmxhZyAiJEFQSyIgPiAiJE9VVC8wMy1pbnN0YWxsLnR4dCIgMj4mMQogIGNvZGU9JD8KICBlY2hvICJhZGIgaW5zdGFsbCBleGl0OiAkY29kZSIgPj4gIiRPVVQvMDMtaW5zdGFsbC50eHQiCiAgYWRiIHNoZWxsIHBtIGxpc3QgcGFja2FnZXMgMj4vZGV2L251bGwgfCB0ciAtZCAnXHInIHwgZ3JlcCAtYyAiJFBLRyIgPiAiJE9VVC8wM2ItaW5zdGFsbGVkLnR4dCIgMj4mMSB8fCB0cnVlCiAgZWNobyAiaW5zdGFsbGVkIGNvdW50OiAkKGNhdCAiJE9VVC8wM2ItaW5zdGFsbGVkLnR4dCIpIiA+PiAiJE9VVC8wMy1pbnN0YWxsLnR4dCIKICBzYXkgImluc3RhbGwgZXhpdCAkY29kZSwgaW5zdGFsbGVkPSQoY2F0ICIkT1VULzAzYi1pbnN0YWxsZWQudHh0IiAyPi9kZXYvbnVsbCkiCiAgaWYgWyAiJGNvZGUiIC1uZSAwIF0gfHwgWyAiJChjYXQgIiRPVVQvMDNiLWluc3RhbGxlZC50eHQiIDI+L2Rldi9udWxsIHwgdHIgLWRjIDAtOSkiID0gIjAiIF07IHRoZW4KICAgICMgTm90aGluZyB0byByZXZpZXcgb24gYSBkZXZpY2UgdGhlIGFwcCBpcyBub3Qgb246IHNheSB3aHkgYW5kIHN0b3AsIG5ldmVyIGEgam91cm5leSBvbiBhaXIuCiAgICBlY2hvICJpbnN0YWxsX2ZhaWxlZDogZXhpdD0kY29kZSBpbnN0YWxsZWQ9JChjYXQgIiRPVVQvMDNiLWluc3RhbGxlZC50eHQiIDI+L2Rldi9udWxsKSBhYmk9JChhZGIgc2hlbGwgZ2V0cHJvcCByby5wcm9kdWN0LmNwdS5hYmlsaXN0IDI+L2Rldi9udWxsIHwgdHIgLWQgJ1xyJykiID4gIiRPVVQvMDAtdmVyZGljdC50eHQiCiAgICBzYXkgIklOU1RBTEwtRkFJTEVEOiAkKGNhdCAiJE9VVC8wMC12ZXJkaWN0LnR4dCIpIgogICAgY2F0ICIkT1VULzAzLWluc3RhbGwudHh0IgogICAgZXhpdCAyCiAgZmkKZWxzZQogIGVjaG8gIm5vIGFwayBhdCAke0FQSzotbm9uZX0iID4gIiRPVVQvMDMtaW5zdGFsbC50eHQiCiAgc2F5ICJubyBhcGsgdG8gaW5zdGFsbCIKZmkKYWRiIHNoZWxsIGFtIHN0YXJ0IC1XIC1uICIkUEtHLy5NaXNiYWhBY3Rpdml0eSIgPiAiJE9VVC8wNC1zdGFydC50eHQiIDI+JjEgfHwgdHJ1ZQpzbGVlcCA2MAphZGIgZXhlYy1vdXQgc2NyZWVuY2FwIC1wID4gIiRPVVQvMDUtZnJhbWUucG5nIiAyPi9kZXYvbnVsbCB8fCB0cnVlCmFkYiBsb2djYXQgLWQgPiAiJE9VVC8wNi1sb2djYXQudHh0IiAyPiYxIHx8IHRydWUKewogIGdyZXAgLWhFICJyZW5kZXI6IHx0aW1pbmc6IGZpcnN0IGZyYW1lfHJlbmRlciBwYXRoOnxzbG93IGZyYW1lIiAiJE9VVC8wNi1sb2djYXQudHh0IiB8IGhlYWQgLTMwCiAgZWNobyAiLS0tIHN1cmZhY2UgYW5kIHNjcmVlbiIKICBhZGIgc2hlbGwgZHVtcHN5cyB3aW5kb3cgZGlzcGxheXMgMj4vZGV2L251bGwgfCBncmVwIC1tMyAtaSAiY3VyPSIgfHwgdHJ1ZQogIGFkYiBzaGVsbCBkdW1wc3lzIFN1cmZhY2VGbGluZ2VyIDI+L2Rldi9udWxsIHwgZ3JlcCAtbTMgLWlFICJtaXNiYWgiIHx8IHRydWUKICBlY2hvICItLS0gbWVtb3J5IgogIGFkYiBzaGVsbCBjYXQgL3Byb2MvbWVtaW5mbyAyPi9kZXYvbnVsbCB8IGdyZXAgLUUgIk1lbVRvdGFsfE1lbUF2YWlsYWJsZSIgfHwgdHJ1ZQogIGVjaG8gIi0tLSB0aGUgYXBwJ3Mgb3duIGRpYWdub3N0aWNzIGZpbGUiCiAgYWRiIHNoZWxsIGNhdCAvc2RjYXJkL0FuZHJvaWQvZGF0YS8kUEtHL2ZpbGVzL21pc2JhaC1kaWFnLnR4dCAyPi9kZXYvbnVsbCB8IHRhaWwgLTUgfHwgdHJ1ZQogIGFkYiBzaGVsbCBydW4tYXMgJFBLRyBjYXQgZmlsZXMvbWlzYmFoLWRpYWcudHh0IDI+L2Rldi9udWxsIHwgdGFpbCAtNSB8fCB0cnVlCn0gPiAiJE9VVC8wNy1yZW5kZXIudHh0IiAyPiYxCmNhdCAiJE9VVC8wNy1yZW5kZXIudHh0Igo=' | base64 -d > probe.sh
           bash -n probe.sh && echo "probe.sh parses"
 
       - name: "API 21: boot, install, launch, read the facts"
+        # A runner whose emulator never boots is a sick runner, not a broken app: it must not turn
+        # this run red and it must not be counted as a measurement of the app.
+        continue-on-error: true
         if: github.event_name != 'workflow_dispatch' || inputs.api == 'all' || inputs.api == '21'
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -177,11 +191,16 @@ jobs:
           arch: x86_64
           ram-size: 2048M
           disable-animations: true
+          emulator-boot-timeout: 1800
+          wipe-data: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
           script: |
             APK=apk/misbah-native.apk OUT="$PWD/probe-21" API=21 bash probe.sh || echo "probe exit=$?"
 
       - name: "API 23: boot, install, launch, read the facts"
+        # A runner whose emulator never boots is a sick runner, not a broken app: it must not turn
+        # this run red and it must not be counted as a measurement of the app.
+        continue-on-error: true
         if: github.event_name != 'workflow_dispatch' || inputs.api == 'all' || inputs.api == '23'
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -190,11 +209,16 @@ jobs:
           arch: x86_64
           ram-size: 2048M
           disable-animations: true
+          emulator-boot-timeout: 1800
+          wipe-data: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
           script: |
             APK=apk/misbah-native.apk OUT="$PWD/probe-23" API=23 bash probe.sh || echo "probe exit=$?"
 
       - name: "API 27: boot, install, launch, read the facts"
+        # A runner whose emulator never boots is a sick runner, not a broken app: it must not turn
+        # this run red and it must not be counted as a measurement of the app.
+        continue-on-error: true
         if: github.event_name != 'workflow_dispatch' || inputs.api == 'all' || inputs.api == '27'
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -212,6 +236,9 @@ jobs:
             APK=apk/misbah-native.apk OUT="$PWD/probe-27" API=27 bash probe.sh || echo "probe exit=$?"
 
       - name: "API 29: boot, install, launch, read the facts"
+        # A runner whose emulator never boots is a sick runner, not a broken app: it must not turn
+        # this run red and it must not be counted as a measurement of the app.
+        continue-on-error: true
         if: github.event_name != 'workflow_dispatch' || inputs.api == 'all' || inputs.api == '29'
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -220,11 +247,16 @@ jobs:
           arch: x86_64
           ram-size: 2048M
           disable-animations: true
+          emulator-boot-timeout: 1800
+          wipe-data: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
           script: |
             APK=apk/misbah-native.apk OUT="$PWD/probe-29" API=29 bash probe.sh || echo "probe exit=$?"
 
       - name: "API 33: boot, install, launch, read the facts"
+        # A runner whose emulator never boots is a sick runner, not a broken app: it must not turn
+        # this run red and it must not be counted as a measurement of the app.
+        continue-on-error: true
         if: github.event_name != 'workflow_dispatch' || inputs.api == 'all' || inputs.api == '33'
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -233,6 +265,8 @@ jobs:
           arch: x86_64
           ram-size: 2048M
           disable-animations: true
+          emulator-boot-timeout: 1800
+          wipe-data: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
           script: |
             APK=apk/misbah-native.apk OUT="$PWD/probe-33" API=33 bash probe.sh || echo "probe exit=$?"

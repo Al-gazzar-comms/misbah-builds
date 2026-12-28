@@ -188,6 +188,23 @@ jobs:
             readelf -SW "$so" | grep -E "eh_frame|eh_frame_hdr" || true
           done
 
+      - name: What the bundled panel needs from the WebView
+        # A print, not a gate. async/await is ES2017 and the panel's own runtime probe shows a
+        # fallback page when the WebView is too old, so the build must not fail on it; the numbers
+        # are printed so nobody ships a panel to an old WebView believing its scripts parse there.
+        run: |
+          P="apps/photocraft-android/assets/plugins/misbah.designer.pro"
+          if [ ! -d "$P" ]; then echo "no bundled panel at $P"; exit 0; fi
+          for f in "$P/index.html" "$P/misbah-pro-panel.js" "$P/misbah-pro-tools.js" "$P/misbah-fonts-client.js"; do
+            [ -f "$f" ] || continue
+            printf '%s: optional-chaining %s, nullish %s, async %s, await %s\n' \
+              "$(basename "$f")" \
+              "$(grep -o '?\.' "$f" | wc -l)" \
+              "$(grep -o '??' "$f" | wc -l)" \
+              "$(grep -o 'async ' "$f" | wc -l)" \
+              "$(grep -o 'await ' "$f" | wc -l)"
+          done
+
       - name: Package and sign the APK
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}

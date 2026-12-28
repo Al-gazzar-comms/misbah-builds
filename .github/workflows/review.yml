@@ -38,6 +38,9 @@ on:
       artifact:
         description: 'debuggable or release: which of the two artifacts from this commit the run measures'
         default: 'debuggable'
+      panel:
+        description: 'full, or stripped to build an APK whose panel cannot load (index.html removed)'
+        default: 'full'
 
 jobs:
   build:
@@ -100,6 +103,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+
+      - name: Strip the panel, when this run asks for it
+        # One APK per run: this removes the panel's page only on the run that asks, so an ordinary
+        # build carries the panel it ships with. What it measures is whether the app still reaches
+        # its editor and draws its canvas when the panel cannot load at all.
+        if: inputs.panel == 'stripped'
+        run: |
+          P="apps/photocraft-android/assets/plugins/misbah.designer.pro/index.html"
+          if [ ! -f "$P" ]; then echo "no bundled index.html at $P"; exit 1; fi
+          rm -f "$P"
+          echo "panel stripped: index.html removed, so the panel cannot load in this APK"
 
       - name: Build the emulator ABI and package
         # Debug on purpose, and debuggable: the review driver reads the app's own
