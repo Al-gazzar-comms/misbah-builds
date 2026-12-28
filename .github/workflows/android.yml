@@ -39,7 +39,7 @@ jobs:
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
           # Branch 4.4 at the commit the About work landed on: nothing is on main and nothing publishes
           # from here - this run produces the APK for a person to try.
-          ref: f281c09c1189d24fae6f65af205819fb90716544
+          ref: 16b01531cfc8934096b93a73444537b41bba7aac
 
       - name: Rust 1.100.0 with the Android targets
         run: |
