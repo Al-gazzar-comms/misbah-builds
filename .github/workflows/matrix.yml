@@ -33,6 +33,8 @@ on:
       # The review matrix's own file: editing it must not start this 180-minute run, and neither
       # must a push that only touches it.
       - '.github/workflows/review.yml'
+      # A pointer is not the app: a probe run on an unchanged source ref buys nothing.
+      - 'panel/**'
   workflow_dispatch:
     inputs:
       api:
