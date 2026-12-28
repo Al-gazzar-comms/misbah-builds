@@ -28,6 +28,9 @@ on:
       # build together and they queue behind each other.
       - '.github/workflows/android.yml'
       - '.github/workflows/matrix.yml'
+      # The review matrix's own file: editing it must not start this 180-minute run, and neither
+      # must a push that only touches it.
+      - '.github/workflows/review.yml'
   workflow_dispatch:
     inputs:
       api:

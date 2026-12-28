@@ -36,8 +36,8 @@ on:
         description: 'yes to run the PSD corpus job'
         default: 'no'
       artifact:
-        description: 'release or debuggable: which of the two artifacts from this commit the run measures'
-        default: 'release'
+        description: 'debuggable or release: which of the two artifacts from this commit the run measures'
+        default: 'debuggable'
 
 jobs:
   build:
