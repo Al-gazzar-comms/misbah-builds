@@ -77,7 +77,14 @@ jobs:
 
       - name: Interface catalogs at the pinned revision
         run: |
-          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          # GitHub refuses this clone now and then with a 403 that has nothing to do with the
+          # source: one retry, and a clear line either way.
+          for attempt in 1 2; do
+            if git clone --filter=blob:none https://github.com/storytold/craft-i18n; then break; fi
+            echo "catalog clone failed (attempt $attempt): retrying"
+            rm -rf craft-i18n
+            sleep 5
+          done
           git -C craft-i18n checkout "$(cat craft-i18n.rev)"
           cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
           cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv

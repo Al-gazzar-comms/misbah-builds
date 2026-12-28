@@ -39,7 +39,7 @@ jobs:
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
           # Branch 4.4 at the commit the About work landed on: nothing is on main and nothing publishes
           # from here - this run produces the APK for a person to try.
-          ref: 5c162ea15e4aba3040d1a6a46e8a20caa1392916
+          ref: b96ee03f76c05d5c25d609b1ea295e6b958c610e
 
       - name: Rust 1.100.0 with the Android targets
         run: |
@@ -77,7 +77,14 @@ jobs:
 
       - name: Interface catalogs at the pinned revision
         run: |
-          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          # GitHub refuses this clone now and then with a 403 that has nothing to do with the
+          # source: one retry, and a clear line either way.
+          for attempt in 1 2; do
+            if git clone --filter=blob:none https://github.com/storytold/craft-i18n; then break; fi
+            echo "catalog clone failed (attempt $attempt): retrying"
+            rm -rf craft-i18n
+            sleep 5
+          done
           git -C craft-i18n checkout "$(cat craft-i18n.rev)"
           # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
           # buttons and the task bar's labels have no rows there yet.
@@ -251,7 +258,14 @@ jobs:
           rustup default 1.100.0
       - name: Interface catalogs at the pinned revision
         run: |
-          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          # GitHub refuses this clone now and then with a 403 that has nothing to do with the
+          # source: one retry, and a clear line either way.
+          for attempt in 1 2; do
+            if git clone --filter=blob:none https://github.com/storytold/craft-i18n; then break; fi
+            echo "catalog clone failed (attempt $attempt): retrying"
+            rm -rf craft-i18n
+            sleep 5
+          done
           git -C craft-i18n checkout "$(cat craft-i18n.rev)"
           # This app's own Arabic rows, on top of the pinned catalog: the framework's start-page
           # buttons and the task bar's labels have no rows there yet.
@@ -321,7 +335,14 @@ jobs:
           rustup default 1.100.0
       - name: Interface catalogs at the pinned revision
         run: |
-          git clone --filter=blob:none https://github.com/storytold/craft-i18n
+          # GitHub refuses this clone now and then with a 403 that has nothing to do with the
+          # source: one retry, and a clear line either way.
+          for attempt in 1 2; do
+            if git clone --filter=blob:none https://github.com/storytold/craft-i18n; then break; fi
+            echo "catalog clone failed (attempt $attempt): retrying"
+            rm -rf craft-i18n
+            sleep 5
+          done
           git -C craft-i18n checkout "$(cat craft-i18n.rev)"
           cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
           cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
