@@ -211,12 +211,18 @@ jobs:
           wipe-data: true
           emulator-boot-timeout: 1800
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          # The emulator action runs this script one line at a time, in a fresh shell per line,
+          # so a variable set on one line does not exist on the next: every line below names the
+          # APK in full. With a variable, the driver was handed an empty --apk and spent a whole
+          # run measuring a device with nothing installed (run 52276012839, 3 of 3 installs
+          # failed with "filename doesn't end .apk or .apex: -r").
+          #
+          # Which artifact this run measures, and it is said in the facts line as well: a debug
+          # run must never be counted as release coverage.
           script: |
-            # Which artifact this run measures, and it is said in the facts line as well: a debug
-            # run must never be counted as release coverage.
-            APK="apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk"
-            echo "review: measuring $APK as $REVIEW_ARTIFACT"
-            python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --max-minutes 230 --out results/${{ matrix.api }} --apk "$APK" --layout harness/review/layout.json --calibrate-first
+            echo "review: measuring apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk as $REVIEW_ARTIFACT"
+            test -f "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" || { echo "review: no APK at that path, so this run measures nothing and stops here"; exit 1; }
+            python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --layout harness/review/layout.json --calibrate-first
 
       - name: What this device produced
         if: always()
