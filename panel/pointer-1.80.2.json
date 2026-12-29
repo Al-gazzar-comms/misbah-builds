@@ -1,0 +1,8 @@
+{
+  "version": "1.80.2",
+  "url": "https://misbah-plugins-zips.surge.sh/v1.80.2/misbah-designer-pro-plugin-v1.80.2.zip",
+  "bytes": 5453983,
+  "sha256": "4baa1536fdbc02b245b054be5aa12cebbe2678bf7d5b99ffb961c294a3af1909",
+  "note": "Signed by the app's panel key (Ed25519, public half bcac179b4cf2657c10c7bd5abc8a72932da729d75bec79050bb96f159aced5ea). The signed message is version, newline, url, newline, sha256. Verified before signing: the zip was downloaded from the public host and its sha256 matched, and the live index.html matched the build. Supersedes 1.80.1's pointer. The root latest.json stays on 1.78.4 - nothing is promoted until the cycle is done.",
+  "signature": "bb179a2e014f4aa153dcb871837a6576cf5ca29d0087827f49620b26fbd78da8daea2c805ede2945e9f3588f8798808ce15f06986ac9078435e07b62f9e9f70b"
+}
