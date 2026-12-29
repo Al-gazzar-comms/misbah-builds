@@ -43,7 +43,7 @@ jobs:
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
           # Branch 4.4 at the commit the About work landed on: nothing is on main and nothing publishes
           # from here - this run produces the APK for a person to try.
-          ref: efa63dcadd90f17f027f76bb3563f6d4c30bc595
+          ref: e2afed6b2b93aa593f1aedcb9bc0b4f2284e5f0c
 
       - name: Rust 1.100.0 with the Android targets
         run: |
@@ -269,7 +269,7 @@ jobs:
     # a mistake in them shows up in minutes rather than at the end of an Android build. It is a
     # gate, not a note: it caught a compile error on 2026-12-29 that the Android build alone did
     # not (the cfg attribute on a method), and a gate that never stops anything is not a gate.
-    # canvas-tests stays continue-on-error until it has a run of greens behind it.
+    # canvas-tests is a gate too, and can be made a signal again with one line if it flakes.
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -345,8 +345,9 @@ jobs:
     # emulator we own reports a software adapter, so the GPU compositor is never built there,
     # and the only device that ever runs it is a real phone. These are the GPU tests in
     # crates/ui-egui that need an adapter and were never run by any workflow.
-    # Its own job with continue-on-error, so a red canvas test is a signal and never holds the APK.
-    continue-on-error: true
+    # A gate now, not a note: six apk runs in a row had it green, and a red canvas test is a real
+    # finding about the draw path. It can be made a signal again with this one line if it turns
+    # out to be flaky - but until it does, nothing ships past it.
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
