@@ -206,6 +206,14 @@ jobs:
         env:
           # What this run measures, carried into the driver's facts line.
           REVIEW_ARTIFACT: ${{ inputs.artifact }}
+          # The driver's cold-boot hook for a device that vanished mid-run. The emulator action
+          # starts the AVD and cannot restart one it lost, so the driver runs this itself and
+          # waits up to 420 s for adb; without it a lost device only stops the empty runs.
+          REVIEW_EMULATOR_RESTART: |
+            export PATH="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/emulator:${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platform-tools:$PATH"
+            nohup emulator -avd test -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim > /tmp/emulator-restart.log 2>&1 &
+            sleep 10
+            adb wait-for-device
         with:
           api-level: ${{ matrix.api }}
           # API 27 has no google_apis x86_64 image on this runner. The action's
