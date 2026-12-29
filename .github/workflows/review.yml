@@ -272,6 +272,10 @@ jobs:
         run: |
           ls -R results | head -60
           python3 harness/review/report.py results | tee report.md
+          # A report that drops a measured gap is worse than a missing number, because it reads
+          # as proof. check_report.py reads the same results.jsonl and fails this job when
+          # report.md omits a gap, a skipped step, the clean-run count or the qualifier.
+          python3 harness/review/check_report.py results report.md
 
       - uses: actions/upload-artifact@v4
         with:
