@@ -43,7 +43,7 @@ jobs:
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
           # Branch 4.4 at the commit the About work landed on: nothing is on main and nothing publishes
           # from here - this run produces the APK for a person to try.
-          ref: 8147ccf30d9bbbc75ceb3cb50e8b6f3f1f8e3d27
+          ref: c3e9bac3a4c3ecb8cf2fd1d62468a660abf4df6b
 
       - name: Rust 1.100.0 with the Android targets
         run: |
@@ -59,6 +59,27 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
+
+      # The activity compiles in both builds, and it is checked here - before the Rust build, which
+      # is the slow half - so a broken strip fails the run in minutes instead of forty. Build
+      # 52550627389 spent a whole run to learn that a deleted block had left its closing brace
+      # behind. The release copy is the one with the HARNESS blocks deleted; the debuggable one is
+      # compiled as it stands.
+      - name: The activity compiles in both builds
+        run: |
+          set -euo pipefail
+          AJAR="$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)"
+          echo "javac: $AJAR"
+          rm -rf /tmp/jcheck && mkdir -p /tmp/jcheck/release /tmp/jcheck/debug
+          cp -R apps/photocraft-android/java/. /tmp/jcheck/release/
+          find /tmp/jcheck/release -name '*.java' -print0 | xargs -0 sed -i '/HARNESS-BEGIN/,/HARNESS-END/d'
+          javac -source 17 -target 17 -nowarn -classpath "$AJAR" -d /tmp/jcheck/release-out \
+            $(find /tmp/jcheck/release -name '*.java')
+          echo "javac: the release copy compiles"
+          cp -R apps/photocraft-android/java/. /tmp/jcheck/debug/
+          javac -source 17 -target 17 -nowarn -classpath "$AJAR" -d /tmp/jcheck/debug-out \
+            $(find /tmp/jcheck/debug -name '*.java')
+          echo "javac: the debuggable copy compiles"
 
       - name: Android toolchain paths for cargo
         run: |
