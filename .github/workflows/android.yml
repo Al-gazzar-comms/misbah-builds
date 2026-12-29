@@ -43,7 +43,7 @@ jobs:
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
           # Branch 4.4 at the commit the About work landed on: nothing is on main and nothing publishes
           # from here - this run produces the APK for a person to try.
-          ref: c3d2b60a024ee97ed4b6ea606e94d95bc5ee44f5
+          ref: efa63dcadd90f17f027f76bb3563f6d4c30bc595
 
       - name: Rust 1.100.0 with the Android targets
         run: |
@@ -266,9 +266,10 @@ jobs:
 
   tools-tests:
     # A host build of the same crate: it compiles the Arabic text tools and runs their own tests, so
-    # a mistake in them shows up in minutes rather than at the end of an Android build. It is not
-    # part of the APK, so it never holds the APK up.
-    continue-on-error: true
+    # a mistake in them shows up in minutes rather than at the end of an Android build. It is a
+    # gate, not a note: it caught a compile error on 2026-12-29 that the Android build alone did
+    # not (the cfg attribute on a method), and a gate that never stops anything is not a gate.
+    # canvas-tests stays continue-on-error until it has a run of greens behind it.
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
