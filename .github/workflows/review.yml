@@ -145,6 +145,9 @@ jobs:
           CARGO_PROFILE_DEV_INCREMENTAL: "false"
           RUSTFLAGS: "-C debuginfo=0"
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          # The signing key itself: the repository no longer carries it and pack.sh refuses to
+          # invent one, so every step that signs is handed it here.
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           cargo build -p photocraft-android --target x86_64-linux-android
           mkdir -p apk
