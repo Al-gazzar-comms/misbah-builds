@@ -43,7 +43,7 @@ jobs:
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
           # Branch 4.4 at the commit the About work landed on: nothing is on main and nothing publishes
           # from here - this run produces the APK for a person to try.
-          ref: 6bf1b5d3af7bbf4998cdcad9644a09aa11000ad8
+          ref: effb350029cad4fd21f5e674c499a7645f1d7b33
 
       - name: Rust 1.100.0 with the Android targets
         run: |
@@ -240,6 +240,9 @@ jobs:
       - name: Package and sign the APK
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          # The signing key itself: the repository no longer carries it, and pack.sh refuses to
+          # invent one, so this is what keeps every build's signature identical.
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           export OUT="$PWD/out"
           # Both phone ABIs: a 32-bit Android cannot install an arm64-only APK, and the installer
@@ -270,6 +273,9 @@ jobs:
         # existed. Same libraries, same manifest, one flag different.
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          # The signing key itself: the repository no longer carries it, and pack.sh refuses to
+          # invent one, so this is what keeps every build's signature identical.
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           export OUT="$PWD/out-debug"
           MISBAH_DEBUGGABLE=1 bash android/pack.sh \
