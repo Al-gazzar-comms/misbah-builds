@@ -1,20 +1,19 @@
 name: apk-boot
-# One boot test for an APK that is not مصباح: fetch it, install it, launch it, wait, screenshot,
-# and the first FATAL/ANR if there is one. It exists because a boot test needs an emulator and
-# nothing else here has one - and because handing someone an app nobody has opened is not a
-# delivery.
+# One boot test for an APK that is not مصباح: install, launch, wait, screenshot, and the first
+# FATAL/ANR if there is one. It exists because a boot test needs an emulator and nothing else
+# here has one - and because handing someone an app nobody has opened is not a delivery.
 #
-# The APK comes from a public link and is checked against its sha256 before anything is installed,
-# and the boot script is inline here, so this workflow reads nothing from the private repository.
+# The APK and boot_test.sh are read from the private source repository at the given ref, so a
+# debug build of someone's app never lands in this public repository.
 on:
   workflow_dispatch:
     inputs:
-      apk_url:
-        description: 'public URL of the APK'
-        default: 'https://simsim-shop.surge.sh/SIMSIM-SHOP-0.9.apk'
-      apk_sha256:
-        description: 'sha256 the downloaded APK must match'
-        default: '8c52a9c482e26c7b9dcf63c68ee88c20161ce66180cd586cc501da355d09fc3c'
+      ref:
+        description: 'ref in the private repository that carries boot/ (the APK and boot_test.sh)'
+        default: 'qa/audit'
+      apk:
+        description: 'path of the APK inside that repository'
+        default: 'boot/app.apk'
       package:
         description: 'applicationId to launch'
         default: 'com.simsimshop'
@@ -24,6 +23,12 @@ on:
       api:
         description: 'emulator API level'
         default: '34'
+      run_id:
+        description: 'optional: download the APK from this run''s artifact instead of the repository'
+        default: ''
+      artifact:
+        description: 'artifact name to download when run_id is set'
+        default: 'misbah-native-apk'
 
 concurrency:
   group: apk-boot
@@ -34,92 +39,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: The APK, from its public link, checked against its sha256
+      - name: The APK and the boot script, from the private repository
+        uses: actions/checkout@v4
+        with:
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          ref: ${{ inputs.ref }}
+          sparse-checkout: |
+            boot
+          sparse-checkout-cone-mode: false
+
+      - name: The APK from a previous run's artifact
+        if: inputs.run_id != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -fL -o app.apk "${{ inputs.apk_url }}"
-          echo "${{ inputs.apk_sha256 }}  app.apk" | sha256sum -c -
-          ls -l app.apk
-
-      - name: The boot script, inline
-        run: |
-          cat > boot_test.sh <<'BOOTEOF'
-          #!/usr/bin/env bash
-          # One boot test for an APK that is not مصباح: install it, launch it, wait, and say what happened.
-          #
-          # No journeys and no pixel measurement: this answers "does it open" and nothing else. Every line
-          # it writes is a fact read off the device, so a claim that the app booted always has a screenshot,
-          # an activity name, a pid and a logcat behind it.
-          #
-          # usage: boot_test.sh <apk-path> <package> [seconds]
-          set -u
-
-          APK="${1:-boot/app.apk}"
-          PKG="${2:-com.simsimshop}"
-          WAIT_S="${3:-20}"
-          OUT="${OUT:-boot-out}"
-          mkdir -p "$OUT"
-
-          export PATH="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platform-tools:${ANDROID_HOME:-$ANDROID_SDK_ROOT}/emulator:$PATH"
-
-          adb wait-for-device
-          # The emulator action returns once adb answers; the framework may still be coming up, and an
-          # install against a half-booted device fails with a message that looks like a bad APK.
-          for i in $(seq 1 180); do
-            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
-            sleep 2
-          done
-
-          {
-            echo "device: $(adb shell getprop ro.product.model | tr -d '\r')"
-            echo "api: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
-            echo "release: $(adb shell getprop ro.build.version.release | tr -d '\r')"
-            echo "apk: $APK"
-            echo "apk_bytes: $(stat -c %s "$APK")"
-            echo "apk_sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
-            echo "package: $PKG"
-          } | tee "$OUT/summary.txt"
-
-          adb logcat -c
-          INSTALL_OUT="$(adb install -r -t "$APK" 2>&1)"
-          INSTALL_RC=$?
-          echo "install: $INSTALL_OUT" | tee -a "$OUT/summary.txt"
-          echo "install_rc=$INSTALL_RC" | tee -a "$OUT/summary.txt"
-
-          # The launcher activity the package itself declares: asked of the device, never written by hand.
-          RESOLVED="$(adb shell cmd package resolve-activity --brief "$PKG" 2>/dev/null | tail -1 | tr -d '\r')"
-          echo "launch_activity: $RESOLVED" | tee -a "$OUT/summary.txt"
-          if [ -n "$RESOLVED" ] && [ "$RESOLVED" != "No activity found" ]; then
-            adb shell am start -W -n "$RESOLVED" > "$OUT/am_start.txt" 2>&1
-            sed -n '1,20p' "$OUT/am_start.txt" | tee -a "$OUT/summary.txt"
-          else
-            # Fall back to the package manager's own launcher intent.
-            adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > "$OUT/am_start.txt" 2>&1
-            echo "launch_activity: (none declared; monkey launcher intent used)" | tee -a "$OUT/summary.txt"
-          fi
-
-          sleep "$WAIT_S"
-
-          {
-            echo "--- focus after ${WAIT_S}s"
-            adb shell dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity' | head -3
-            adb shell dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | head -3
-            echo "--- process"
-            echo "pidof: $(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
-          } > "$OUT/focus.txt" 2>&1
-          cat "$OUT/focus.txt" | tee -a "$OUT/summary.txt"
-
-          adb exec-out screencap -p > "$OUT/boot.png" 2>/dev/null
-          echo "screenshot_bytes: $(stat -c %s "$OUT/boot.png" 2>/dev/null || echo 0)" | tee -a "$OUT/summary.txt"
-
-          adb logcat -d > "$OUT/logcat.txt" 2>&1
-          grep -E 'FATAL EXCEPTION|ANR in |E AndroidRuntime|Force finishing' "$OUT/logcat.txt" | head -40 > "$OUT/crash.txt" || true
-          echo "fatal_or_anr_lines: $(wc -l < "$OUT/crash.txt")" | tee -a "$OUT/summary.txt"
-          head -20 "$OUT/crash.txt" | tee -a "$OUT/summary.txt"
-
-          exit 0
-          BOOTEOF
-          chmod +x boot_test.sh
-          bash -n boot_test.sh
+          gh run download "${{ inputs.run_id }}" -n "${{ inputs.artifact }}" -D apk-dl --repo "$GITHUB_REPOSITORY"
+          ls -l apk-dl
+          # The APK's own path, written down for the next step: the emulator action runs each
+          # line in a fresh shell, so a variable would not survive.
+          find apk-dl -name '*.apk' -type f | head -1 > apk-path.txt
+          echo "apk from artifact: $(cat apk-path.txt)"
 
       - name: Free disk space for the emulator
         run: |
@@ -147,18 +87,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -wipe-data -no-audio -no-boot-anim -camera-back none -camera-front none
           # One line on purpose: the action runs each line in a fresh shell, so a variable set
           # on one line does not exist on the next.
-          script: OUT=boot-out bash boot_test.sh app.apk "${{ inputs.package }}" "${{ inputs.seconds }}"
-
-      - name: The facts, on the summary page
-        if: always()
-        run: |
-          {
-            echo '## boot test'
-            echo '```'
-            cat boot-out/summary.txt 2>/dev/null || echo 'no summary.txt'
-            echo '```'
-            echo "screenshot_bytes: $(stat -c %s boot-out/boot.png 2>/dev/null || echo 0)"
-          } >> "$GITHUB_STEP_SUMMARY"
+          script: OUT=boot-out bash boot/boot_test.sh "$(cat apk-path.txt 2>/dev/null || echo ${{ inputs.apk }})" "${{ inputs.package }}" "${{ inputs.seconds }}"
 
       - uses: actions/upload-artifact@v4
         if: always()
