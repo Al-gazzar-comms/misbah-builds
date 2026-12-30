@@ -198,6 +198,20 @@ jobs:
           sudo apt-get clean || true
           df -h /
 
+      - name: Host memory before the run
+        run: |
+          mkdir -p results/${{ matrix.api }}/host
+          {
+            echo "=== host before the run ==="
+            date -u
+            nproc
+            free -m
+            echo "--- meminfo ---"
+            head -5 /proc/meminfo
+            echo "--- oom history ---"
+            sudo dmesg 2>/dev/null | grep -iE 'oom|killed process|out of memory' | tail -40 || echo '(no dmesg access or no OOM lines)'
+          } | tee results/${{ matrix.api }}/host/before.txt
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -214,7 +228,12 @@ jobs:
           # waits up to 420 s for adb; without it a lost device only stops the empty runs.
           REVIEW_EMULATOR_RESTART: |
             export PATH="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/emulator:${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platform-tools:$PATH"
-            nohup emulator -avd test -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim > /tmp/emulator-restart.log 2>&1 &
+            # The server first: the emulator logged "Unable to connect to adb daemon on port: 5037"
+            # on 2026-12-30 when it came up before anything had started one.
+            adb start-server
+            nohup emulator -avd test -no-window -no-audio -no-snapshot -no-snapshot-save -wipe-data \
+              -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -verbose \
+              > /tmp/emulator-restart.log 2>&1 &
             sleep 10
             adb wait-for-device
         with:
@@ -227,6 +246,10 @@ jobs:
           # review.yml does the same here.
           target: ${{ matrix.api == 27 && 'default' || 'google_apis' }}
           arch: x86_64
+          # 2 GB stays until the host says otherwise. On 2026-12-30 the emulator died twice in one
+          # day (once at boot with no adb daemon, once five and a half minutes into a calibration
+          # pass), and the honest next step is the host's own memory number, not a bigger guest:
+          # if the runner is small, raising this makes the death likelier, not rarer.
           ram-size: 2048M
           disable-animations: true
           # A data partition big enough for the artifact. The debuggable APK is 146,061,266 bytes,
@@ -237,7 +260,11 @@ jobs:
           # -wipe-data is the emulator's own flag. It used to be passed as "wipe-data: true",
           # which this action does not have: the log said "Unexpected input(s) 'wipe-data'", so
           # no wipe ever happened and the setting only looked like it was in force.
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -wipe-data -no-audio -no-boot-anim -camera-back none -camera-front none
+          # -no-snapshot-save: a snapshot written at the wrong moment is one of the ways an
+          # emulator dies without saying so, and this run never wants to restore one.
+          # -verbose: when it does die, the reason is on its own stdout, and that stdout is the
+          # step log.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-snapshot-save -wipe-data -no-audio -no-boot-anim -camera-back none -camera-front none -verbose
           # The emulator action runs this script one line at a time, in a fresh shell per line,
           # so a variable set on one line does not exist on the next: every line below names the
           # APK in full. With a variable, the driver was handed an empty --apk and spent a whole
@@ -258,6 +285,20 @@ jobs:
           echo "=== API ${{ matrix.api }} ==="
           cat results/${{ matrix.api }}/summary.txt 2>/dev/null || true
           ls -l results/${{ matrix.api }} | head -20
+          # The host after the run: a device that vanishes is either the emulator's own fault or the
+          # host taking its memory away, and only these two lines tell the difference.
+          mkdir -p results/${{ matrix.api }}/host
+          {
+            echo "=== host after the run ==="
+            date -u
+            free -m
+            echo "--- processes ---"
+            ps -eo pid,rss,etime,comm | grep -iE 'qemu|emulator|java' | head -20 || true
+            echo "--- oom history ---"
+            sudo dmesg 2>/dev/null | grep -iE 'oom|killed process|out of memory' | tail -60 || echo '(no dmesg access or no OOM lines)'
+            echo "--- the restart hook's own emulator output ---"
+            cat /tmp/emulator-restart.log 2>/dev/null | tail -400 || echo '(no restart log: the emulator was never restarted)'
+          } | tee results/${{ matrix.api }}/host/after.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
