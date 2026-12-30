@@ -246,11 +246,12 @@ jobs:
           # review.yml does the same here.
           target: ${{ matrix.api == 27 && 'default' || 'google_apis' }}
           arch: x86_64
-          # 2 GB stays until the host says otherwise. On 2026-12-30 the emulator died twice in one
-          # day (once at boot with no adb daemon, once five and a half minutes into a calibration
-          # pass), and the honest next step is the host's own memory number, not a bigger guest:
-          # if the runner is small, raising this makes the death likelier, not rarer.
-          ram-size: 2048M
+          # 4 GB, on the host's own numbers: run 52791319129 measured 15,983 MB total with 12,154 MB
+          # free and 14,681 MB available before the run, 14,974 MB available after it, and no OOM
+          # line in dmesg either side. So the two emulator deaths that day were not the host running
+          # out of memory, and the guest has room to grow. The host's memory is recorded in every run
+          # now (`host/before.txt`, `host/after.txt`), so the next death can be read, not guessed.
+          ram-size: 4096M
           disable-animations: true
           # A data partition big enough for the artifact. The debuggable APK is 146,061,266 bytes,
           # and API 23 died on 2026-12-28 with "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"
