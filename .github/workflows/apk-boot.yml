@@ -149,6 +149,17 @@ jobs:
           # on one line does not exist on the next.
           script: OUT=boot-out bash boot_test.sh app.apk "${{ inputs.package }}" "${{ inputs.seconds }}"
 
+      - name: The facts, on the summary page
+        if: always()
+        run: |
+          {
+            echo '## boot test'
+            echo '```'
+            cat boot-out/summary.txt 2>/dev/null || echo 'no summary.txt'
+            echo '```'
+            echo "screenshot_bytes: $(stat -c %s boot-out/boot.png 2>/dev/null || echo 0)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
