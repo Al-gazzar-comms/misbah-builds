@@ -42,9 +42,9 @@ jobs:
           # The source lives in the private repository; this one holds the workflow only.
           repository: Al-gazzar-comms/misbah-native
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
-          # main at the font-import merge: nothing publishes from here - this run produces the APK
+          # main at the sign-in gate fix: nothing publishes from here - this run produces the APK
           # for a person to try.
-          ref: 2d4b7b8c4239116b75b776b2e9707b45465cb0ea
+          ref: 483cf1e24a18605940d242280a1c503e47270f40
 
       - name: Rust 1.100.0 with the Android targets
         run: |
