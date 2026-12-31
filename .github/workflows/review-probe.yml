@@ -1,0 +1,412 @@
+# The review matrix for مصباح: builds the x86_64 test APK from the reviewed ref,
+# then runs the review driver on every Android API level in the matrix.
+#
+# This file lives on the default branch of this public repository because a
+# workflow_dispatch button only appears for a workflow that exists there. The
+# source it builds is the private repository, at the ref below, with the same
+# token android.yml uses.
+#
+# It is separate from android.yml on purpose: its own concurrency group, no
+# release, no publish, and nothing it does can cancel the app build.
+name: review-probe
+
+concurrency:
+  group: review-probe
+  cancel-in-progress: false
+
+on:
+  workflow_dispatch:
+    inputs:
+      api:
+        description: 'API level, or "all" for the five-device matrix'
+        default: 'all'
+      runs:
+        description: 'journey runs per device'
+        default: '4'
+      mode:
+        description: 'journey or calibrate'
+        default: 'journey'
+      seed:
+        description: 'random seed for the run ordering'
+        default: '1'
+      ref:
+        description: 'source ref to build and to read review/ from'
+        default: 'qa/audit'
+      corpus:
+        description: 'yes to run the PSD corpus job'
+        default: 'no'
+      artifact:
+        description: 'debuggable or release: which of the two artifacts from this commit the run measures'
+        default: 'debuggable'
+      panel:
+        description: 'full, or stripped to build an APK whose panel cannot load (index.html removed)'
+        default: 'full'
+      layout:
+        description: 'the layout the driver drives; layout-discover.json asks for a discovery pass itself'
+        default: 'harness/review/layout.json'
+      old_apk:
+        description: 'a published APK a person already has; mode=upgrade installs it first, then this run''s build over it'
+        default: 'https://github.com/Al-gazzar-comms/misbah-builds/releases/download/v4.5.0/misbah-4.5.0.apk'
+      export_png:
+        description: 'a path inside the app: the run exports the first document it opens there, through the command the menu runs'
+        default: ''
+      text_elements:
+        description: 'a JSON file in the harness checkout: the type layers the run sets on the document it opens'
+        default: ''
+      install_font:
+        description: 'a font file in the harness checkout, installed through the panel cache with the panel own font.install'
+        default: ''
+      session:
+        description: 'off, or signup to create a throwaway account and measure the upload path'
+        type: choice
+        options:
+          - 'off'
+          - 'signup'
+        default: 'off'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          ref: ${{ inputs.ref }}
+
+      - name: Rust 1.100.0 with the emulator target
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --target x86_64-linux-android
+          rustup default 1.100.0
+
+      - name: "Android SDK: NDK, build-tools, platform"
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
+
+      - name: Android toolchain paths for cargo
+        run: |
+          NDK="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p .cargo
+          cat > .cargo/config.toml <<EOF
+          [target.x86_64-linux-android]
+          linker = "$NDK/x86_64-linux-android21-clang"
+          [env]
+          CC_x86_64_linux_android = "$NDK/x86_64-linux-android21-clang"
+          AR_x86_64_linux_android = "$NDK/llvm-ar"
+          EOF
+
+      - name: Interface catalogs at the pinned revision
+        run: |
+          # GitHub refuses this clone now and then with a 403 that has nothing to do with the
+          # source: one retry, and a clear line either way.
+          for attempt in 1 2; do
+            if git clone --filter=blob:none https://github.com/storytold/craft-i18n; then break; fi
+            echo "catalog clone failed (attempt $attempt): retrying"
+            rm -rf craft-i18n
+            sleep 5
+          done
+          git -C craft-i18n checkout "$(cat craft-i18n.rev)"
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/photocraft.tsv
+          cat i18n-extra/ar.tsv >> craft-i18n/locales/ar/common.tsv
+          touch crates/ui-egui/build.rs crates/ui-egui/src/i18n.rs
+
+      - name: The name on every screen is the app's own
+        run: |
+          python3 - <<'EOF'
+          import glob
+          changed = 0
+          for path in glob.glob('craft-i18n/locales/ar/*.tsv'):
+              rows = []
+              for line in open(path, encoding='utf-8'):
+                  fields = line.rstrip('\n').split('\t')
+                  if len(fields) >= 3 and 'PhotoCraft' in fields[2]:
+                      fields[2] = fields[2].replace('PhotoCraft', 'مصباح')
+                      changed += 1
+                  rows.append('\t'.join(fields))
+              open(path, 'w', encoding='utf-8').write('\n'.join(rows) + '\n')
+          print(f"arabic rows renamed: {changed}")
+          EOF
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Strip the panel, when this run asks for it
+        # One APK per run: this removes the panel's page only on the run that asks, so an ordinary
+        # build carries the panel it ships with. What it measures is whether the app still reaches
+        # its editor and draws its canvas when the panel cannot load at all.
+        if: inputs.panel == 'stripped'
+        run: |
+          P="apps/photocraft-android/assets/plugins/misbah.designer.pro/index.html"
+          if [ ! -f "$P" ]; then echo "no bundled index.html at $P"; exit 1; fi
+          rm -f "$P"
+          echo "panel stripped: index.html removed, so the panel cannot load in this APK"
+
+      - name: Build the emulator ABI and package
+        # Debug on purpose, and debuggable: the review driver reads the app's own
+        # files with run-as and opens the New Document window with an intent extra,
+        # and both need a debuggable build. The APK a person installs is packed
+        # from the same manifest without that line.
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+          CARGO_BUILD_JOBS: 4
+          CARGO_PROFILE_DEV_OPT_LEVEL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_DEV_INCREMENTAL: "false"
+          RUSTFLAGS: "-C debuginfo=0"
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          # The signing key itself: the repository no longer carries it and pack.sh refuses to
+          # invent one, so every step that signs is handed it here.
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          cargo build -p photocraft-android --target x86_64-linux-android
+          mkdir -p apk
+          # Two artifacts from this one commit, and the debuggable flag is the only difference
+          # between them: the release shape first, exactly as a person's APK is packed, then the
+          # debuggable one the driver needs for run-as and for the debug-only intent extras.
+          OUT="$PWD/apk" bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
+          mv apk/misbah-native.apk apk/misbah-native-release.apk
+          OUT="$PWD/apk-debug" MISBAH_DEBUGGABLE=1 bash android/pack.sh "$PWD/target/x86_64-linux-android/debug/libphotocraft_android.so:x86_64"
+          cp apk-debug/misbah-native-debug.apk apk/
+          sha256sum apk/*.apk
+          ls -l apk/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review-apk
+          path: apk/
+          if-no-files-found: error
+
+  review:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(inputs.api == 'all' && '[21,27,30,33,34]' || format('[{0}]', inputs.api)) }}
+    steps:
+      - name: The review driver, from the reviewed ref
+        uses: actions/checkout@v4
+        with:
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          ref: ${{ inputs.ref }}
+          sparse-checkout: review
+          path: harness
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: review-apk
+          path: apk
+
+      - name: Free disk space for the emulator
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          sudo apt-get clean || true
+          df -h /
+
+      - name: Host memory before the run
+        run: |
+          mkdir -p results/${{ matrix.api }}/host
+          {
+            echo "=== host before the run ==="
+            date -u
+            nproc
+            free -m
+            echo "--- meminfo ---"
+            head -5 /proc/meminfo
+            echo "--- oom history ---"
+            sudo dmesg 2>/dev/null | grep -iE 'oom|killed process|out of memory' | tail -40 || echo '(no dmesg access or no OOM lines)'
+          } | tee results/${{ matrix.api }}/host/before.txt
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Review on API ${{ matrix.api }}
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # What this run measures, carried into the driver's facts line.
+          REVIEW_ARTIFACT: ${{ inputs.artifact }}
+          # The driver's cold-boot hook for a device that vanished mid-run. The emulator action
+          # starts the AVD and cannot restart one it lost, so the driver runs this itself and
+          # waits up to 420 s for adb; without it a lost device only stops the empty runs.
+          REVIEW_EMULATOR_RESTART: |
+            export PATH="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/emulator:${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platform-tools:$PATH"
+            # The server first: the emulator logged "Unable to connect to adb daemon on port: 5037"
+            # on 2026-12-30 when it came up before anything had started one.
+            adb start-server
+            nohup emulator -avd test -no-window -no-audio -no-snapshot -no-snapshot-save -wipe-data \
+              -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -verbose \
+              > /tmp/emulator-restart.log 2>&1 &
+            sleep 10
+            adb wait-for-device
+        with:
+          api-level: ${{ matrix.api }}
+          # API 27 has no google_apis x86_64 image on this runner. The action's
+          # "Install Android SDK" step answers "Warning: Failed to find package
+          # 'system-images;android-27;google_apis;x86_64'", exits 1, and nothing
+          # ever boots - that is the whole reason API 27 had no row. matrix.yml
+          # already boots 27 from the default image for the same reason, so
+          # review.yml does the same here.
+          target: ${{ matrix.api == 27 && 'default' || 'google_apis' }}
+          arch: x86_64
+          # 4 GB, on the host's own numbers: run 52791319129 measured 15,983 MB total with 12,154 MB
+          # free and 14,681 MB available before the run, 14,974 MB available after it, and no OOM
+          # line in dmesg either side. So the two emulator deaths that day were not the host running
+          # out of memory, and the guest has room to grow. The host's memory is recorded in every run
+          # now (`host/before.txt`, `host/after.txt`), so the next death can be read, not guessed.
+          ram-size: 4096M
+          disable-animations: true
+          # A data partition big enough for the artifact. The debuggable APK is 146,061,266 bytes,
+          # and API 23 died on 2026-12-28 with "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"
+          # before the app was ever installed, so that whole device measured nothing.
+          disk-size: 4096M
+          emulator-boot-timeout: 1800
+          # -wipe-data is the emulator's own flag. It used to be passed as "wipe-data: true",
+          # which this action does not have: the log said "Unexpected input(s) 'wipe-data'", so
+          # no wipe ever happened and the setting only looked like it was in force.
+          # -no-snapshot-save: a snapshot written at the wrong moment is one of the ways an
+          # emulator dies without saying so, and this run never wants to restore one.
+          # -verbose: when it does die, the reason is on its own stdout, and that stdout is the
+          # step log.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-snapshot-save -wipe-data -no-audio -no-boot-anim -camera-back none -camera-front none -verbose
+          # The emulator action runs this script one line at a time, in a fresh shell per line,
+          # so a variable set on one line does not exist on the next: every line below names the
+          # APK in full. With a variable, the driver was handed an empty --apk and spent a whole
+          # run measuring a device with nothing installed (run 52276012839, 3 of 3 installs
+          # failed with "filename doesn't end .apk or .apex: -r").
+          #
+          # Which artifact this run measures, and it is said in the facts line as well: a debug
+          # run must never be counted as release coverage.
+          script: |
+            echo "review: measuring apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk as $REVIEW_ARTIFACT"
+            test -f "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" || { echo "review: no APK at that path, so this run measures nothing and stops here"; exit 1; }
+            test -f "${{ inputs.layout }}" || { echo "review: no layout at ${{ inputs.layout }}, so this run would drive nothing and stops here"; exit 1; }
+            # The build a person already has, for mode=upgrade: fetched here so the run installs a
+            # published APK first and this run's build over it - nobody uninstalls before updating.
+            # ONE line, no `if ... fi` block: the emulator action runs each line in its own shell,
+            # so a block split over three lines is a syntax error before the driver ever starts.
+            # Run 52911444164 lost all four runs that way, on the block as it was written above.
+            if [ "${{ inputs.mode }}" = "upgrade" ] && [ -n "${{ inputs.old_apk }}" ]; then curl -fL --retry 3 -o apk/old.apk "${{ inputs.old_apk }}" && echo "review: the old build is at apk/old.apk ($(stat -c %s apk/old.apk) bytes)" || echo "review: the old build could not be fetched"; fi
+            # The Arabic text step's keyboard: `input text` carries ASCII only, so an Arabic string
+            # needs a keyboard that takes it from the shell. Each line runs in its own shell here.
+            curl -fsSL -o /tmp/adbkeyboard.apk https://github.com/senzhk/ADBKeyBoard/raw/master/ADBKeyboard.apk && echo "review: ADBKeyboard downloaded ($(stat -c %s /tmp/adbkeyboard.apk) bytes)" || echo "review: ADBKeyboard could not be downloaded"
+            adb install -r /tmp/adbkeyboard.apk || echo "review: ADBKeyboard did not install, so an Arabic text step would send question marks"
+            adb shell ime enable com.android.adbkeyboard/.AdbIME || echo "review: ADBKeyboard could not be enabled"
+            adb shell ime set com.android.adbkeyboard/.AdbIME || echo "review: ADBKeyboard could not be selected"
+            python3 harness/review/driver.py --text-elements "${{ inputs.text_elements }}" --export-png "${{ inputs.export_png }}" --install-font "${{ inputs.install_font }}" --install-font-family "Aref Ruqaa" --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --session ${{ inputs.session }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --old-apk apk/old.apk --layout "${{ inputs.layout }}" --calibrate-first
+
+      - name: What this device produced
+        if: always()
+        run: |
+          echo "=== API ${{ matrix.api }} ==="
+          cat results/${{ matrix.api }}/summary.txt 2>/dev/null || true
+          ls -l results/${{ matrix.api }} | head -20
+          # The host after the run: a device that vanishes is either the emulator's own fault or the
+          # host taking its memory away, and only these two lines tell the difference.
+          mkdir -p results/${{ matrix.api }}/host
+          {
+            echo "=== host after the run ==="
+            date -u
+            free -m
+            echo "--- processes ---"
+            ps -eo pid,rss,etime,comm | grep -iE 'qemu|emulator|java' | head -20 || true
+            echo "--- oom history ---"
+            sudo dmesg 2>/dev/null | grep -iE 'oom|killed process|out of memory' | tail -60 || echo '(no dmesg access or no OOM lines)'
+            echo "--- the restart hook's own emulator output ---"
+            cat /tmp/emulator-restart.log 2>/dev/null | tail -400 || echo '(no restart log: the emulator was never restarted)'
+          } | tee results/${{ matrix.api }}/host/after.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: review-api-${{ matrix.api }}
+          path: results/${{ matrix.api }}
+          if-no-files-found: warn
+
+  report:
+    needs: review
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: The report tool, from the reviewed ref
+        uses: actions/checkout@v4
+        with:
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          ref: ${{ inputs.ref }}
+          sparse-checkout: review
+          path: harness
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: review-api-*
+          path: results
+
+      - name: The one report
+        run: |
+          ls -R results | head -60
+          python3 harness/review/report.py results | tee report.md
+          # A report that drops a measured gap is worse than a missing number, because it reads
+          # as proof. check_report.py reads the same results.jsonl and fails this job when
+          # report.md omits a gap, a skipped step, the clean-run count or the qualifier.
+          python3 harness/review/check_report.py results report.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review-report
+          path: report.md
+
+  # The PSD corpus: a host build of the engine that opens real Photoshop files and
+  # reports which ones round-trip and what the importer says it skipped. No emulator
+  # and no Android SDK, so it never waits on the device jobs and never blocks them.
+  psd-corpus:
+    if: inputs.corpus == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Al-gazzar-comms/misbah-native
+          token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
+          ref: ${{ inputs.ref }}
+
+      - name: Rust 1.100.0, host target
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+
+      - name: Fetch the PSD corpus and run its tests
+        # --psd fetches only the Photoshop corpus (pinned commit, sha256 checked).
+        # The log is the evidence: it is uploaded even when the tests fail.
+        run: |
+          set -o pipefail
+          cargo xtask test-corpus --psd 2>&1 | tee corpus.log
+
+      - name: What the corpus covered
+        if: always()
+        run: |
+          echo "=== corpus files ==="
+          find corpus -type f | wc -l || true
+          echo "=== tests that ran ==="
+          grep -cE '^test .* \.\.\. ok$' corpus.log || true
+          echo "=== tests that failed ==="
+          grep -E '^test .* \.\.\. FAILED$' corpus.log | head -50 || true
+          echo "=== what the importer said it skipped ==="
+          grep -iE 'unsupported|ignored|skipped|dropped|not supported' corpus.log | head -80 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: psd-corpus-log
+          path: corpus.log
+          if-no-files-found: warn
