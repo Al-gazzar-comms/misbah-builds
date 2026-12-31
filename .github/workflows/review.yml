@@ -44,6 +44,9 @@ on:
       layout:
         description: 'the layout the driver drives; layout-discover.json asks for a discovery pass itself'
         default: 'harness/review/layout.json'
+      old_apk:
+        description: 'a published APK a person already has; mode=upgrade installs it first, then this run''s build over it'
+        default: 'https://github.com/Al-gazzar-comms/misbah-builds/releases/download/v4.5.0/misbah-4.5.0.apk'
       session:
         description: 'off, or signup to create a throwaway account and measure the upload path'
         type: choice
@@ -278,7 +281,12 @@ jobs:
             echo "review: measuring apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk as $REVIEW_ARTIFACT"
             test -f "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" || { echo "review: no APK at that path, so this run measures nothing and stops here"; exit 1; }
             test -f "${{ inputs.layout }}" || { echo "review: no layout at ${{ inputs.layout }}, so this run would drive nothing and stops here"; exit 1; }
-            python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --session ${{ inputs.session }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --layout "${{ inputs.layout }}" --calibrate-first
+            # The build a person already has, for mode=upgrade: fetched here so the run installs a
+            # published APK first and this run's build over it - nobody uninstalls before updating.
+            if [ -n "${{ inputs.old_apk }}" ]; then
+              curl -fL --retry 3 -o apk/old.apk "${{ inputs.old_apk }}" && echo "review: the old build is at apk/old.apk ($(stat -c %s apk/old.apk) bytes)" || echo "review: the old build could not be fetched"
+            fi
+            python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --session ${{ inputs.session }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --old-apk apk/old.apk --layout "${{ inputs.layout }}" --calibrate-first
 
       - name: What this device produced
         if: always()
