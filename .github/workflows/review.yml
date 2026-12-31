@@ -256,7 +256,12 @@ jobs:
           # ever boots - that is the whole reason API 27 had no row. matrix.yml
           # already boots 27 from the default image for the same reason, so
           # review.yml does the same here.
-          target: ${{ matrix.api == 27 && 'default' || 'google_apis' }}
+          # API 33 joined API 27 on the default image after its emulator died twice in a row:
+          # run 52982432607 and run 52991770591 both ended with `crash: process gone` and
+          # `adb state is "error: device 'emulator-5554' not found"`, on a host with 15 GB and no
+          # OOM line. Two deaths on one image is the device, not the app, so the device changes:
+          # a different system image is the one thing that makes it a different device.
+          target: ${{ (matrix.api == 27 || matrix.api == 33) && 'default' || 'google_apis' }}
           arch: x86_64
           # 4 GB, on the host's own numbers: run 52791319129 measured 15,983 MB total with 12,154 MB
           # free and 14,681 MB available before the run, 14,974 MB available after it, and no OOM
