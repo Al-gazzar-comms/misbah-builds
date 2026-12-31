@@ -283,9 +283,10 @@ jobs:
             test -f "${{ inputs.layout }}" || { echo "review: no layout at ${{ inputs.layout }}, so this run would drive nothing and stops here"; exit 1; }
             # The build a person already has, for mode=upgrade: fetched here so the run installs a
             # published APK first and this run's build over it - nobody uninstalls before updating.
-            if [ -n "${{ inputs.old_apk }}" ]; then
-              curl -fL --retry 3 -o apk/old.apk "${{ inputs.old_apk }}" && echo "review: the old build is at apk/old.apk ($(stat -c %s apk/old.apk) bytes)" || echo "review: the old build could not be fetched"
-            fi
+            # ONE line, no `if ... fi` block: the emulator action runs each line in its own shell,
+            # so a block split over three lines is a syntax error before the driver ever starts.
+            # Run 52911444164 lost all four runs that way, on the block as it was written above.
+            if [ "${{ inputs.mode }}" = "upgrade" ] && [ -n "${{ inputs.old_apk }}" ]; then curl -fL --retry 3 -o apk/old.apk "${{ inputs.old_apk }}" && echo "review: the old build is at apk/old.apk ($(stat -c %s apk/old.apk) bytes)" || echo "review: the old build could not be fetched"; fi
             python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --session ${{ inputs.session }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --old-apk apk/old.apk --layout "${{ inputs.layout }}" --calibrate-first
 
       - name: What this device produced
