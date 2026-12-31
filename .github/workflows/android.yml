@@ -43,7 +43,7 @@ jobs:
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
           # review-all13 at the rail room fix, the menu bar's box and the home line: nothing publishes
           # from here - this run produces the APK for a person to try.
-          ref: c310c78c659dc2a20f996b2d7c8081225ea8e945
+          ref: c2305b7f7c9c3fdda89b83d08001daa68fdb93bb
 
       - name: Rust 1.100.0 with the Android targets
         run: |
