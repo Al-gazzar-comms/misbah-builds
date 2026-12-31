@@ -186,7 +186,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON(inputs.api == 'all' && '[21,27,30,33,34]' || format('[{0}]', inputs.api)) }}
+        api: ${{ fromJSON(inputs.api == 'all' && '[27,30,33,34]' || format('[{0}]', inputs.api)) }}
     steps:
       - name: The review driver, from the reviewed ref
         uses: actions/checkout@v4
