@@ -45,7 +45,7 @@ on:
         description: 'the layout the driver drives; layout-discover.json asks for a discovery pass itself'
         default: 'harness/review/layout.json'
       old_apk:
-        description: 'a published APK a person already has; mode=upgrade installs it first, then this run''s build over it'
+        description: 'a published APK a person already has, or artifact:<run id> for an older debug build from this repository; mode=upgrade installs it first, then this run''s build over it'
         default: 'https://github.com/Al-gazzar-comms/misbah-builds/releases/download/v4.5.0/misbah-4.5.0.apk'
       export_png:
         description: 'a path inside the app: the run exports the first document it opens there, through the command the menu runs'
@@ -295,7 +295,7 @@ jobs:
             # ONE line, no `if ... fi` block: the emulator action runs each line in its own shell,
             # so a block split over three lines is a syntax error before the driver ever starts.
             # Run 52911444164 lost all four runs that way, on the block as it was written above.
-            if [ "${{ inputs.mode }}" = "upgrade" ] && [ -n "${{ inputs.old_apk }}" ]; then curl -fL --retry 3 -o apk/old.apk "${{ inputs.old_apk }}" && echo "review: the old build is at apk/old.apk ($(stat -c %s apk/old.apk) bytes)" || echo "review: the old build could not be fetched"; fi
+            if [ "${{ inputs.mode }}" = "upgrade" ] && [ -n "${{ inputs.old_apk }}" ]; then OLD="${{ inputs.old_apk }}"; RUN="${OLD#artifact:}"; if [ "$RUN" != "$OLD" ]; then AID=$(curl -fsS -H "Authorization: token ${{ github.token }}" "https://api.github.com/repos/${{ github.repository }}/actions/runs/$RUN/artifacts" | python3 -c 'import json,sys;print(next((a["id"] for a in json.load(sys.stdin)["artifacts"] if a["name"]=="review-apk"),""))'); echo "review: the old build comes from run $RUN, artifact $AID"; rm -rf /tmp/oldapk && mkdir -p /tmp/oldapk && curl -fsSL -H "Authorization: token ${{ github.token }}" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$AID/zip" -o /tmp/old.zip && unzip -q -o /tmp/old.zip -d /tmp/oldapk && cp /tmp/oldapk/misbah-native-debug.apk apk/old.apk && echo "review: the old build is at apk/old.apk ($(stat -c %s apk/old.apk) bytes, from run $RUN)" || echo "review: the old build could not be fetched from run $RUN"; else curl -fL --retry 3 -o apk/old.apk "$OLD" && echo "review: the old build is at apk/old.apk ($(stat -c %s apk/old.apk) bytes)" || echo "review: the old build could not be fetched"; fi; fi
             # The Arabic text step's keyboard: `input text` carries ASCII only, so an Arabic string
             # needs a keyboard that takes it from the shell. Each line runs in its own shell here.
             curl -fsSL -o /tmp/adbkeyboard.apk https://github.com/senzhk/ADBKeyBoard/raw/master/ADBKeyboard.apk && echo "review: ADBKeyboard downloaded ($(stat -c %s /tmp/adbkeyboard.apk) bytes)" || echo "review: ADBKeyboard could not be downloaded"

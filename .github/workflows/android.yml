@@ -25,6 +25,7 @@ on:
       - 'storage-relay/**'
       - '.github/workflows/storage.yml'
       - '.github/workflows/review.yml'
+      - '.github/workflows/review-probe.yml'
       # The signed panel pointers are not app source, and every one of them used to spend a
       # 180-minute build. On 2026-12-28 four pointer pushes in an hour cancelled each other's
       # pending build four times, all of them for the same source ref.
