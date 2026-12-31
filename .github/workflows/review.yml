@@ -287,6 +287,12 @@ jobs:
             # so a block split over three lines is a syntax error before the driver ever starts.
             # Run 52911444164 lost all four runs that way, on the block as it was written above.
             if [ "${{ inputs.mode }}" = "upgrade" ] && [ -n "${{ inputs.old_apk }}" ]; then curl -fL --retry 3 -o apk/old.apk "${{ inputs.old_apk }}" && echo "review: the old build is at apk/old.apk ($(stat -c %s apk/old.apk) bytes)" || echo "review: the old build could not be fetched"; fi
+            # The Arabic text step's keyboard: `input text` carries ASCII only, so an Arabic string
+            # needs a keyboard that takes it from the shell. Each line runs in its own shell here.
+            curl -fsSL -o /tmp/adbkeyboard.apk https://github.com/senzhk/ADBKeyBoard/raw/master/ADBKeyboard.apk && echo "review: ADBKeyboard downloaded ($(stat -c %s /tmp/adbkeyboard.apk) bytes)" || echo "review: ADBKeyboard could not be downloaded"
+            adb install -r /tmp/adbkeyboard.apk || echo "review: ADBKeyboard did not install, so an Arabic text step would send question marks"
+            adb shell ime enable com.android.adbkeyboard/.AdbIME || echo "review: ADBKeyboard could not be enabled"
+            adb shell ime set com.android.adbkeyboard/.AdbIME || echo "review: ADBKeyboard could not be selected"
             python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --session ${{ inputs.session }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --old-apk apk/old.apk --layout "${{ inputs.layout }}" --calibrate-first
 
       - name: What this device produced
