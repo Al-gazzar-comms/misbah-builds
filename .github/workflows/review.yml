@@ -47,6 +47,12 @@ on:
       old_apk:
         description: 'a published APK a person already has; mode=upgrade installs it first, then this run''s build over it'
         default: 'https://github.com/Al-gazzar-comms/misbah-builds/releases/download/v4.5.0/misbah-4.5.0.apk'
+      export_png:
+        description: 'a path inside the app: the run exports the first document it opens there, through the command the menu runs'
+        default: ''
+      install_font:
+        description: 'a font file in the harness checkout, installed through the panel cache with the panel own font.install'
+        default: ''
       session:
         description: 'off, or signup to create a throwaway account and measure the upload path'
         type: choice
@@ -293,7 +299,7 @@ jobs:
             adb install -r /tmp/adbkeyboard.apk || echo "review: ADBKeyboard did not install, so an Arabic text step would send question marks"
             adb shell ime enable com.android.adbkeyboard/.AdbIME || echo "review: ADBKeyboard could not be enabled"
             adb shell ime set com.android.adbkeyboard/.AdbIME || echo "review: ADBKeyboard could not be selected"
-            python3 harness/review/driver.py --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --session ${{ inputs.session }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --old-apk apk/old.apk --layout "${{ inputs.layout }}" --calibrate-first
+            python3 harness/review/driver.py --export-png "${{ inputs.export_png }}" --install-font "${{ inputs.install_font }}" --install-font-family "Aref Ruqaa" --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --session ${{ inputs.session }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --old-apk apk/old.apk --layout "${{ inputs.layout }}" --calibrate-first
 
       - name: What this device produced
         if: always()
