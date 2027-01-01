@@ -42,9 +42,9 @@ jobs:
           # The source lives in the private repository; this one holds the workflow only.
           repository: Al-gazzar-comms/misbah-native
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
-          # main at the sign-in gate fix: nothing publishes from here - this run produces the APK
-          # for a person to try.
-          ref: 483cf1e24a18605940d242280a1c503e47270f40
+          # main at 260c1a8: the sign-in answer comes back to the app (0018), 4.5.2 / 40502.
+          # Nothing publishes from here - this run produces the APK for a person to try.
+          ref: 260c1a83f3935e4040dcac5fb208effffdf87943
 
       - name: Rust 1.100.0 with the Android targets
         run: |
