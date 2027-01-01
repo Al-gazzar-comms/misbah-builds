@@ -44,7 +44,7 @@ jobs:
           token: ${{ secrets.MISBAH_SOURCE_TOKEN }}
           # main at 260c1a8: the sign-in answer comes back to the app (0018), 4.5.2 / 40502.
           # Nothing publishes from here - this run produces the APK for a person to try.
-          ref: 260c1a83f3935e4040dcac5fb208effffdf87943
+          ref: b0a5aed89b51ccc62f11ca667c579a5d280cb12f
 
       - name: Rust 1.100.0 with the Android targets
         run: |
