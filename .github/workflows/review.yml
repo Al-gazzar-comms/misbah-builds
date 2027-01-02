@@ -56,6 +56,9 @@ on:
       install_font:
         description: 'a font file in the harness checkout, installed through the panel cache with the panel own font.install'
         default: ''
+      import_image:
+        description: 'an image file in the harness checkout, opened as the document the run works on'
+        default: ''
       gpu:
         description: 'the emulator GPU: swiftshader_indirect (default, host software GL), guest (the guest own GLES 2 path - the closest this runner has to an old tablet), or angle_indirect'
         default: 'swiftshader_indirect'
@@ -310,7 +313,7 @@ jobs:
             adb install -r /tmp/adbkeyboard.apk || echo "review: ADBKeyboard did not install, so an Arabic text step would send question marks"
             adb shell ime enable com.android.adbkeyboard/.AdbIME || echo "review: ADBKeyboard could not be enabled"
             adb shell ime set com.android.adbkeyboard/.AdbIME || echo "review: ADBKeyboard could not be selected"
-            python3 harness/review/driver.py --text-elements "${{ inputs.text_elements }}" --export-png "${{ inputs.export_png }}" --install-font "${{ inputs.install_font }}" --install-font-family "Aref Ruqaa" --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --session ${{ inputs.session }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --old-apk apk/old.apk --layout "${{ inputs.layout }}" --calibrate-first
+            python3 harness/review/driver.py --text-elements "${{ inputs.text_elements }}" --export-png "${{ inputs.export_png }}" --install-font "${{ inputs.install_font }}" --install-font-family "Aref Ruqaa" --import-image "${{ inputs.import_image }}" --mode ${{ inputs.mode }} --runs ${{ inputs.runs }} --seed ${{ inputs.seed }} --session ${{ inputs.session }} --max-minutes 230 --out results/${{ matrix.api }} --apk "apk/misbah-native-${{ inputs.artifact == 'debuggable' && 'debug' || 'release' }}.apk" --old-apk apk/old.apk --layout "${{ inputs.layout }}" --calibrate-first
 
       - name: What this device produced
         if: always()
