@@ -56,6 +56,9 @@ on:
       install_font:
         description: 'a font file in the harness checkout, installed through the panel cache with the panel own font.install'
         default: ''
+      gpu:
+        description: 'the emulator GPU: swiftshader_indirect (default, host software GL), guest (the guest own GLES 2 path - the closest this runner has to an old tablet), or angle_indirect'
+        default: 'swiftshader_indirect'
       session:
         description: 'off, or signup to create a throwaway account and measure the upload path'
         type: choice
@@ -244,7 +247,7 @@ jobs:
             # on 2026-12-30 when it came up before anything had started one.
             adb start-server
             nohup emulator -avd test -no-window -no-audio -no-snapshot -no-snapshot-save -wipe-data \
-              -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -verbose \
+              -gpu ${{ inputs.gpu }} -no-boot-anim -camera-back none -camera-front none -verbose \
               > /tmp/emulator-restart.log 2>&1 &
             sleep 10
             adb wait-for-device
@@ -282,7 +285,7 @@ jobs:
           # emulator dies without saying so, and this run never wants to restore one.
           # -verbose: when it does die, the reason is on its own stdout, and that stdout is the
           # step log.
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-snapshot-save -wipe-data -no-audio -no-boot-anim -camera-back none -camera-front none -verbose
+          emulator-options: -no-window -gpu ${{ inputs.gpu }} -no-snapshot -no-snapshot-save -wipe-data -no-audio -no-boot-anim -camera-back none -camera-front none -verbose
           # The emulator action runs this script one line at a time, in a fresh shell per line,
           # so a variable set on one line does not exist on the next: every line below names the
           # APK in full. With a variable, the driver was handed an empty --apk and spent a whole
